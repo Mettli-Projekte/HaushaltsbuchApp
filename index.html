@@ -20,14 +20,14 @@
 --text:#1c2321;--muted:#5f6b66;--line:#dde3e0;
 --red:#b3261e;--redline:#e6c4c1;--amber:#c27a00;
 --hint:#fff6e0;--hintline:#f0d9a0;--soft:#e8f3ef;
---track:#e6ebe8;--toast:#1c2321;--toastInk:#fff}
+--track:#e6ebe8;--fxtotal:#5b7c8d;--toast:#1c2321;--toastInk:#fff}
 @supports (color:light-dark(#000,#fff)){:root{color-scheme:light dark;
 --head:light-dark(#1f6f5c,#17493d);--green:light-dark(#1f6f5c,#5cc2a4);--onGreen:light-dark(#fff,#06221b);
 --bg:light-dark(#f4f6f5,#101513);--card:light-dark(#fff,#1a211f);--field:light-dark(#fff,#131917);
 --text:light-dark(#1c2321,#e6ece9);--muted:light-dark(#5f6b66,#9caba4);--line:light-dark(#dde3e0,#2e3935);
 --red:light-dark(#b3261e,#ff8a80);--redline:light-dark(#e6c4c1,#5a2a27);--amber:light-dark(#c27a00,#f0b13c);
 --hint:light-dark(#fff6e0,#2b2416);--hintline:light-dark(#f0d9a0,#5a4a22);--soft:light-dark(#e8f3ef,#16302a);
---track:light-dark(#e6ebe8,#26302d);--toast:light-dark(#1c2321,#e6ece9);--toastInk:light-dark(#fff,#101513)}}
+--track:light-dark(#e6ebe8,#26302d);--fxtotal:light-dark(#5b7c8d,#86a9bb);--toast:light-dark(#1c2321,#e6ece9);--toastInk:light-dark(#fff,#101513)}}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 *{box-sizing:border-box;min-width:0}
@@ -92,6 +92,23 @@ button.entry.editing{background:var(--soft)}
 .bar>i{display:block;height:100%;background:var(--green);border-radius:6px}
 .bar.warn>i{background:var(--amber)}
 .bar.over>i{background:var(--red)}
+.bar.thin{height:6px;margin:6px 0 2px}
+.bar.fill>i,.bar.fill.warn>i{background:var(--green)}
+.fxrow{margin-top:14px}
+.fxlab{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:15px}
+.fxlab strong{white-space:nowrap;flex:none}
+.fxbar{height:14px;border-radius:7px;background:var(--track);overflow:hidden;margin-top:5px}
+.fxbar>i{display:block;height:100%;border-radius:7px;transition:width .4s ease}
+.fxbar.paid>i{background:var(--green)}
+.fxbar.total>i{background:var(--fxtotal)}
+details.fx{margin-top:16px;border-top:1px solid var(--line)}
+details.fx summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weight:600;list-style:none}
+details.fx summary::-webkit-details-marker{display:none}
+details.fx summary::after{content:'▾';margin-left:auto;color:var(--muted)}
+details.fx[open] summary::after{content:'▴'}
+.fxi{border-top:1px solid var(--line);padding:9px 0}
+.fxi .top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.fxi .top span{white-space:nowrap;flex:none}
 .inrow{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) 48px;gap:8px;margin-top:8px}
 .inrow select{padding:0 6px 0 10px}
 .inrow button{padding:0}
@@ -978,6 +995,84 @@ function budgetLine(label, spent, budget) {
     h('div', { class: 'sub' + (diff < 0 ? ' neg' : '') }, diff >= 0 ? 'noch ' + money(diff) + ' übrig' : money(-diff) + ' über Budget'));
 }
 
+/* Fixkosten im Monat: was schon abgebucht ist und was noch kommt */
+function fixedMonth(m) {
+  const today = todayStr();
+  const [y, mo] = m.split('-').map(Number);
+  const first = m + '-01', last = m + '-' + pad(daysIn(y, mo));
+  const items = new Map();
+  const get = (id, name) => {
+    if (!items.has(id)) items.set(id, { name, paid: 0, open: 0, nPaid: 0, nOpen: 0, dates: [], openDates: [] });
+    return items.get(id);
+  };
+  // Gebuchtes: echte Einträge (auch nachträglich geänderte Beträge zählen so, wie sie gebucht sind)
+  db.entries.forEach(e => {
+    if (!e.fixedId || e.date < first || e.date > last) return;
+    const fx = db.fixed.find(f => f.id === e.fixedId);
+    const it = get(e.fixedId, fx ? fx.name : (e.note || 'Fixkosten'));
+    if (e.date <= today) { it.paid += e.amount; it.nPaid++; it.dates.push(e.date); }
+    else { it.open += e.amount; it.nOpen++; it.openDates.push(e.date); }
+  });
+  // Noch kommend: künftige Termine dieses Monats
+  db.fixed.forEach(f => {
+    occurrences(f, last).forEach(dt => {
+      if (dt < first || dt <= today || f.done[dt]) return;
+      const it = get(f.id, f.name);
+      it.open += f.amount; it.nOpen++; it.openDates.push(dt);
+    });
+  });
+  const rows = [...items.values()].map(it => {
+    it.dates.sort(); it.openDates.sort();
+    it.total = it.paid + it.open;
+    it.firstDate = it.dates[0] || it.openDates[0];
+    return it;
+  }).sort((a, b) => a.firstDate.localeCompare(b.firstDate) || a.name.localeCompare(b.name));
+  const paid = rows.reduce((s, r) => s + r.paid, 0);
+  const total = rows.reduce((s, r) => s + r.total, 0);
+  return { rows, paid, total };
+}
+
+const shortDate = s => s.slice(8) + '.' + s.slice(5, 7) + '.';
+
+function fixedStatus(r) {
+  if (!r.nOpen) return 'bezahlt' + (r.nPaid === 1 ? ' am ' + shortDate(r.dates[0]) : ' · ' + r.nPaid + ' Buchungen');
+  if (!r.nPaid) return r.nOpen === 1 ? 'offen · fällig am ' + shortDate(r.openDates[0]) : 'offen · ' + r.nOpen + ' Buchungen ab ' + shortDate(r.openDates[0]);
+  return r.nPaid + ' von ' + (r.nPaid + r.nOpen) + ' Buchungen bezahlt · nächste am ' + shortDate(r.openDates[0]);
+}
+
+function fixedReportCard(m) {
+  const { rows, paid, total } = fixedMonth(m);
+  if (!rows.length) {
+    return h('div', { class: 'card' }, h('h2', null, 'Fixkosten im Monat'),
+      h('p', { class: 'muted' }, db.fixed.length ? 'In diesem Monat fallen keine Fixkosten an.' : 'Noch keine Fixkosten angelegt. Das geht unter „Budget“.'));
+  }
+  const open = total - paid;
+  const pct = total > 0 ? Math.round(paid / total * 1000) / 10 : 0;
+  const barRow = (label, value, width, cls) => h('div', { class: 'fxrow' },
+    h('div', { class: 'fxlab' }, h('span', null, label), h('strong', null, money(value))),
+    h('div', { class: 'fxbar ' + cls, role: 'img', 'aria-label': label + ': ' + money(value) }, h('i', { style: 'width:' + width + '%' })));
+
+  const list = h('details', { class: 'fx', open: !!state.fxOpen, ontoggle: e => { state.fxOpen = e.target.open; } },
+    h('summary', null, 'Einzelne Posten (' + rows.length + ')'),
+    rows.map(r => h('div', { class: 'fxi' },
+      h('div', { class: 'top' },
+        h('strong', null, r.name),
+        h('span', null, r.nOpen && r.nPaid ? money(r.paid) + ' von ' + money(r.total) : money(r.total))),
+      bar(r.paid, r.total),
+      h('div', { class: 'sub' }, fixedStatus(r)))));
+  list.querySelectorAll('.bar').forEach(b => b.classList.add('thin', 'fill'));
+
+  return h('div', { class: 'card' },
+    h('div', { class: 'sub' }, 'Fixkosten · ' + monthLabel(m)),
+    h('div', { class: 'big' }, money(paid)),
+    h('div', { class: 'sub' }, open > 0
+      ? 'von ' + money(total) + ' schon abgebucht (' + fmtPct(pct) + ' %) · noch ' + money(open) + ' offen'
+      : 'alle Fixkosten dieses Monats sind abgebucht'),
+    barRow('Bereits abgebucht', paid, total > 0 ? paid / total * 100 : 0, 'paid'),
+    barRow('Fixkosten im Monat gesamt', total, 100, 'total'),
+    list);
+}
+
 function viewReport() {
   const m = state.month, s = db.settings;
   const ents = monthEntries(m);
@@ -1006,6 +1101,8 @@ function viewReport() {
       h('div', { class: 'big' }, money(payTotals[p.id] || 0)),
       h('div', { class: 'sub' }, 'Zum Abgleich mit der Abrechnung · ' + n + (n === 1 ? ' Buchung' : ' Buchungen'))));
   });
+
+  wrap.append(fixedReportCard(m));
 
   const pays = s.paymentMethods.filter(p => payTotals[p.id]);
   wrap.append(h('div', { class: 'card' },
