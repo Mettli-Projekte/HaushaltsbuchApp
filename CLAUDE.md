@@ -1,0 +1,70 @@
+# CLAUDE.md – Haushaltsbuch-App
+
+## Projekt
+Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Windows-PC.
+- Repo: Mettli-Projekte/HaushaltsbuchApp. Die App liegt im Zweig gh-pages
+  (index.html, sw.js, manifest.webmanifest, icon.svg, icon-192.png, icon-512.png,
+  README.md, .nojekyll). main enthält nur die README und diese CLAUDE.md.
+- Veröffentlicht über GitHub Pages aus gh-pages, Ordner /:
+  https://mettli-projekte.github.io/HaushaltsbuchApp/
+- Fast alles steckt in index.html (HTML, CSS, JS in einer Datei, keine Bibliotheken,
+  keine CDNs). Abschnitte beginnen mit Kommentaren "/* ---------- … ---------- */".
+
+## Funktionen
+- Eintragen: Betrag, Kategorie, Zahlungsmittel, Datum, Notiz; bearbeiten/löschen.
+- Auswertung: Einnahmen/Ausgaben/Saldo, Kreditkartensumme (Zahlungsmittel mit "kredit"
+  im Namen), nach Zahlungsmittel, Budgetbalken nach Gruppen und Kategorien,
+  Karte "Fixkosten im Monat" (zwei Balken: bereits abgebucht vs. Monatssumme,
+  aufklappbare Einzelposten).
+- Budget: Einnahmen pro Monat (neuer Monat übernimmt letzten), Fixkosten,
+  Gruppen-Prozente (Fixkosten/Variabel/Sparen), manuelle Budgets pro Kategorie.
+- Fixkosten mit Rhythmus daily/weekly/monthly/quarterly/halfyear/yearly, Feld anchor
+  (YYYY-MM-DD), Monatsende-Kappung (31. → letzter Tag), done-Map je Termin, optional
+  from (Rhythmusänderung gilt ab heute). Felder start/day/applied nur noch für alte
+  Versionen mitgeführt. Gebuchte Termine: Eintrag-ID "fx-<fixId>-<YYYY-MM-DD>".
+- Einstellungen: Kategorien, Einnahmenarten, Zahlungsmittel, Standardwerte
+  (settings.defaults: paymentId, categoryId, fixedFreq, fixedPaymentId,
+  fixedCategoryId), Datensicherung (Datei/Kopieren, Import Datei/Text),
+  Konto & Abgleich.
+
+## Speicher, Abgleich, Verschlüsselung
+- Lokal: localStorage hb.state (Daten im Klartext), hb.base, hb.sync, hb.session,
+  hb.owner; Schlüssel als nicht exportierbare CryptoKeys in IndexedDB "haushaltsbuch".
+- Supabase: Projekt https://ondctebdgckyhrvwwaxa.supabase.co, Publishable Key steht im
+  Code (SB_KEY). Auth per E-Mail/Passwort über REST (/auth/v1), Registrierung gesperrt.
+  Tabelle public.items (user_id uuid, id text, payload text, deleted bool,
+  updated_at timestamptz, PK user_id+id), RLS nur eigene Zeilen, Trigger setzt
+  updated_at serverseitig.
+- Verschlüsselung: PBKDF2-SHA256 600.000 Runden aus Verschlüsselungspasswort + Salz →
+  AES-256-GCM (Payload, AAD = Zeilen-ID) + HMAC-SHA256 (Zeilen-ID = "r" + 32 Hex).
+  Zeile "meta" enthält Salz, Runden, verschlüsselten Prüfwert.
+- Dokumente: settings, budget, inc_<YYYY-MM>, fix_<id>, e_<id>.
+- Abgleich: holen ab lastPull minus 2 Minuten, lokal nicht hochgeladene Änderung
+  gewinnt, sonst Server; hochladen per Upsert (merge-duplicates) in 200er-Blöcken.
+  Erster Abgleich startet mit leerem lokalen Stand.
+- APP_VERSION = 3; settings.minApp schützt vor Abgleich mit veralteter Version.
+- Service Worker: network-first, nur eigene Dateien. Bei jedem Release CACHE in sw.js
+  hochzählen (aktuell haushaltsbuch-v5); Seite lädt bei neuem SW automatisch neu,
+  aber nie während einer Eingabe.
+
+## Konventionen
+- Oberfläche auf Deutsch, Beträge intern in Cent (Integer), Euro-Format de-DE.
+- Handy zuerst (ab 360 px), helles und dunkles Design (Farb-Tokens, light-dark()
+  mit @supports-Fallback), große Bedienelemente.
+- Nutzerdaten nur per textContent ausgeben, keine alert/confirm/prompt
+  (eigene Dialoge), keine externen Skripte.
+- Datenformat-Änderungen immer rückwärtskompatibel mit automatischer Umstellung in
+  normalize(); nichts darf dazu führen, dass alte Daten gelöscht werden.
+
+## Arbeitsweise
+- Vor jedem Push im echten Browser testen (Playwright mit nachgebautem Supabase,
+  zwei Geräte); die Tests lagen bisher nur im Arbeitsordner des alten Chats, also
+  bei Bedarf neu aufbauen und am besten mit ins Repo (main, Ordner tests/).
+- Commits auf gh-pages, CACHE in sw.js hochzählen, kurz auf Deutsch erklären, was
+  sich ändert und was der Nutzer tun muss.
+- Nie nach Passwörtern, Secret Key oder Datenbank-Passwort fragen.
+- Nutzer: arbeitet viel am Handy, möchte kurze, klare Antworten auf Deutsch.
+
+## Offene Ideen
+- Verschlüsselungspasswort ändern (Daten neu verschlüsseln).
+- CSV-Export für Excel.
