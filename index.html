@@ -69,6 +69,7 @@ button.entry{display:flex;width:100%;justify-content:space-between;align-items:c
 button.entry.editing{background:var(--soft)}
 .entry .info{display:flex;flex-direction:column;min-width:0}
 .entry .info small{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.entry .info small.wrap{white-space:normal;overflow:visible}
 .entry .amt{font-weight:600;white-space:nowrap}
 .item{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;border-top:1px solid var(--line);padding:8px 0}
 .item .iname{overflow-wrap:anywhere}
@@ -137,6 +138,10 @@ nav button.active{color:var(--green);font-weight:700}
 const KEY = 'haushaltsbuch.v1';
 const GROUPS = ['Fixkosten', 'Variabel', 'Sparen'];
 const DEFAULT_PCT = { Fixkosten: 50, Variabel: 30, Sparen: 20 };
+const APP_VERSION = 3;   // Datenformat dieser Version; ältere Versionen gleichen dann nicht mehr ab
+const FREQS = { daily: 'täglich', weekly: 'wöchentlich', monthly: 'monatlich', quarterly: 'vierteljährlich', halfyear: 'halbjährlich', yearly: 'jährlich' };
+const FREQ_MONTHS = { monthly: 1, quarterly: 3, halfyear: 6, yearly: 12 };
+const PER_MONTH = { daily: 365 / 12, weekly: 52 / 12, monthly: 1, quarterly: 1 / 3, halfyear: 1 / 6, yearly: 1 / 12 };
 const ID_OK = /^[A-Za-z0-9_\-.~:@+]{1,120}$/;
 const eur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -192,14 +197,37 @@ function normalize(d) {
   if (!d.incomeInit || typeof d.incomeInit !== 'object' || Array.isArray(d.incomeInit)) d.incomeInit = {};
   d.income.forEach(r => { d.incomeInit[r.month] = true; });
   Object.keys(d.incomeInit).forEach(m => { if (!/^\d{4}-\d{2}$/.test(m) || !d.incomeInit[m]) delete d.incomeInit[m]; });
+  const isDate = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x);
   d.fixed = (Array.isArray(d.fixed) ? d.fixed : [])
     .filter(f => f && typeof f.id === 'string' && typeof f.name === 'string' && Number.isFinite(f.amount) && f.amount > 0 &&
-      typeof f.categoryId === 'string' && typeof f.paymentId === 'string' && typeof f.start === 'string' && /^\d{4}-\d{2}$/.test(f.start))
-    .map(f => ({
-      id: ID_OK.test(f.id) ? f.id : uid(), name: f.name, amount: f.amount, categoryId: f.categoryId, paymentId: f.paymentId, start: f.start,
-      day: Math.min(28, Math.max(1, parseInt(f.day, 10) || 1)),
-      applied: (f.applied && typeof f.applied === 'object' && !Array.isArray(f.applied)) ? { ...f.applied } : {}
-    }));
+      typeof f.categoryId === 'string' && typeof f.paymentId === 'string' &&
+      (isDate(f.anchor) || (typeof f.start === 'string' && /^\d{4}-\d{2}$/.test(f.start))))
+    .map(f => {
+      // ältere Fixkosten (nur monatlich: Startmonat + Tag) werden umgestellt
+      const legacyDay = Math.min(28, Math.max(1, parseInt(f.day, 10) || 1));
+      const anchor = isDate(f.anchor) ? f.anchor : f.start + '-' + String(legacyDay).padStart(2, '0');
+      const applied = (f.applied && typeof f.applied === 'object' && !Array.isArray(f.applied)) ? { ...f.applied } : {};
+      let done = (f.done && typeof f.done === 'object' && !Array.isArray(f.done)) ? { ...f.done } : null;
+      if (!done) {
+        done = {};
+        Object.keys(applied).forEach(m => { if (/^\d{4}-\d{2}$/.test(m) && applied[m]) done[m + '-' + anchor.slice(8)] = true; });
+      }
+      Object.keys(done).forEach(k => { if (!isDate(k) || !done[k]) delete done[k]; });
+      const x = { id: ID_OK.test(f.id) ? f.id : uid(), name: f.name, amount: f.amount, categoryId: f.categoryId, paymentId: f.paymentId,
+        freq: FREQS[f.freq] ? f.freq : 'monthly', anchor, done,
+        start: anchor.slice(0, 7), day: Math.min(28, parseInt(anchor.slice(8), 10)), applied };   // start/day/applied: für ältere Versionen
+      if (isDate(f.from)) x.from = f.from;
+      return x;
+    });
+  const dfs = d.settings.defaults && typeof d.settings.defaults === 'object' ? d.settings.defaults : {};
+  const known = (list, id) => typeof id === 'string' && list.some(x => x.id === id) ? id : '';
+  d.settings.defaults = {
+    paymentId: known(d.settings.paymentMethods, dfs.paymentId),
+    categoryId: known(d.settings.expenseCategories, dfs.categoryId),
+    fixedFreq: FREQS[dfs.fixedFreq] ? dfs.fixedFreq : 'monthly',
+    fixedPaymentId: known(d.settings.paymentMethods, dfs.fixedPaymentId),
+    fixedCategoryId: known(d.settings.expenseCategories, dfs.fixedCategoryId)
+  };
   const b = d.budget && typeof d.budget === 'object' ? d.budget : {};
   const gp = b.groupPercent && typeof b.groupPercent === 'object' ? b.groupPercent : {};
   const groupPercent = {};
@@ -223,7 +251,8 @@ function normalize(d) {
    settings · budget · inc_<Monat> · fix_<id> · e_<id>  (je eins pro Ausgabe) */
 function toDocs(d) {
   const o = {
-    settings: { expenseCategories: d.settings.expenseCategories, incomeCategories: d.settings.incomeCategories, paymentMethods: d.settings.paymentMethods },
+    settings: { expenseCategories: d.settings.expenseCategories, incomeCategories: d.settings.incomeCategories, paymentMethods: d.settings.paymentMethods,
+      defaults: d.settings.defaults, minApp: APP_VERSION },
     budget: d.budget
   };
   d.entries.forEach(e => { o['e_' + e.id] = e; });
@@ -240,7 +269,8 @@ function fromDocs(map) {
   const s = map.settings || {};
   const list = a => Array.isArray(a) ? a.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string').map(clone) : [];
   const d = {
-    settings: { expenseCategories: list(s.expenseCategories), incomeCategories: list(s.incomeCategories), paymentMethods: list(s.paymentMethods) },
+    settings: { expenseCategories: list(s.expenseCategories), incomeCategories: list(s.incomeCategories), paymentMethods: list(s.paymentMethods),
+      defaults: s.defaults && typeof s.defaults === 'object' ? clone(s.defaults) : {} },
     entries: [], income: [], incomeInit: {}, fixed: [], budget: map.budget ? clone(map.budget) : {}
   };
   Object.keys(map).sort().forEach(id => {
@@ -288,7 +318,7 @@ let session = null, keys = null, metaCache = null, loginNote = '';
 let base = {};                    // docId -> stable JSON, wie zuletzt auf dem Server gesehen
 let syncMeta = { lastPull: 0, initial: false };
 let syncState = 'idle', lastSyncAt = 0, syncErr = '';
-let syncing = null, syncAgain = false, syncTimer = null;
+let syncing = null, syncAgain = false, syncTimer = null, outdated = false;
 const ridCache = new Map();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -487,7 +517,7 @@ function scheduleSync(delay) {
 }
 
 function sync() {
-  if (phase !== 'ready' || !session || !keys) return Promise.resolve();
+  if (phase !== 'ready' || !session || !keys || outdated) return Promise.resolve();
   if (syncing) { syncAgain = true; return syncing; }
   syncState = 'syncing'; updateSync();
   syncing = (async () => {
@@ -528,6 +558,10 @@ async function doSync() {
     } catch (e) { /* nicht lesbar: anderer Schlüssel oder beschädigt */ }
   }
 
+  // Daten von einer neueren App-Version: nichts überschreiben, sondern zum Neuladen auffordern
+  const rset = remote.find(r => r.docId === 'settings' && r.data);
+  if (rset && Number(rset.data.minApp) > APP_VERSION) { outdated = true; return; }
+
   // 2. Zusammenführen (ohne Pause, damit keine Eingabe dazwischenkommt)
   if (phase !== 'ready') return;
   const first = !syncMeta.initial;
@@ -561,6 +595,7 @@ async function doSync() {
   const wasLoaded = loaded;
   loaded = true;
   saveLocal();
+  if (first && !state.editId) { state.form = newForm(); state.fixForm = newFixForm(); }   // Standardwerte vom Server übernehmen
   if (changed || !wasLoaded || first) requestRender();
   if (first) applyFixed();
 
@@ -592,7 +627,8 @@ function updateSync() {
   if (phase !== 'ready') { el.textContent = ''; return; }
   const n = pendingCount();
   let t;
-  if (syncState === 'syncing') t = 'Synchronisiere …';
+  if (outdated) t = 'Neue Version verfügbar';
+  else if (syncState === 'syncing') t = 'Synchronisiere …';
   else if (syncState === 'offline') t = n ? 'Offline · ' + n + ' ausstehend' : 'Offline';
   else if (syncState === 'error') t = n ? 'Fehler · ' + n + ' ausstehend' : 'Fehler beim Abgleich';
   else if (n) t = n + (n === 1 ? ' Änderung' : ' Änderungen') + ' ausstehend';
@@ -607,6 +643,11 @@ function showBanner() {
   let msg = '';
   if (syncState === 'offline' && !confirmed) msg = 'Für den ersten Abgleich braucht die App eine Internetverbindung.';
   else if (syncState === 'error') msg = 'Der Abgleich hat nicht geklappt: ' + syncErr + '. Deine Änderungen sind auf diesem Gerät gespeichert und werden später übertragen.';
+  if (outdated) {
+    b.append(h('div', { class: 'card hint' }, 'Ein anderes Gerät nutzt schon eine neuere Version der App. Damit nichts verloren geht, gleicht diese Version nicht mehr ab. Bitte neu laden.',
+      h('div', { class: 'row' }, h('button', { onclick: () => location.reload() }, 'Neu laden'))));
+    return;
+  }
   if (msg) b.append(h('div', { class: 'card hint' }, msg));
 }
 
@@ -722,34 +763,70 @@ function ensureIncome(m) {
   persist();
 }
 
-// Fixkosten: pro Monat einmal als Ausgabe anlegen (feste ID, damit zwei Geräte nichts doppelt anlegen)
+// Fixkosten: Termine berechnen und jeden Termin einmal als Ausgabe buchen
+// (feste ID je Termin, damit zwei Geräte nichts doppelt anlegen)
+const parseD = s => { const [y, m, d] = s.split('-').map(Number); return { y, m, d }; };
+const daysIn = (y, m) => new Date(y, m, 0).getDate();
+function addDays(s, n) {
+  const { y, m, d } = parseD(s);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return t.getUTCFullYear() + '-' + pad(t.getUTCMonth() + 1) + '-' + pad(t.getUTCDate());
+}
+function occAt(f, k) {
+  if (f.freq === 'daily') return addDays(f.anchor, k);
+  if (f.freq === 'weekly') return addDays(f.anchor, 7 * k);
+  const a = parseD(f.anchor);
+  const tot = (a.m - 1) + k * FREQ_MONTHS[f.freq];
+  const y = a.y + Math.floor(tot / 12), m = tot % 12 + 1;
+  return y + '-' + pad(m) + '-' + pad(Math.min(a.d, daysIn(y, m)));
+}
+function occurrences(f, until) {
+  const out = [];
+  for (let k = 0; k < 5000; k++) {
+    const s = occAt(f, k);
+    if (s > until) break;
+    if (!f.from || s >= f.from) out.push(s);
+  }
+  return out;
+}
+function nextDue(f) {
+  const today = todayStr();
+  for (let k = 0; k < 5000; k++) {
+    const s = occAt(f, k);
+    if (s > today && (!f.from || s >= f.from)) return s;
+  }
+  return '';
+}
+
 function applyFixed() {
   if (!confirmed) return;
-  const cur = ym(new Date());
+  const today = todayStr();
   let changed = false;
   db.fixed.forEach(f => {
-    for (let m = f.start; m <= cur; m = nextMonth(m)) {
-      if (f.applied[m]) continue;
-      const id = 'fx-' + f.id + '-' + m;
-      if (!db.entries.some(e => e.id === id)) {
+    occurrences(f, today).forEach(dt => {
+      if (f.done[dt]) return;
+      const id = 'fx-' + f.id + '-' + dt;
+      if (!db.entries.some(e => e.id === id || (e.fixedId === f.id && e.date === dt))) {
         db.entries.push({ id, created: Date.now(), amount: f.amount, categoryId: f.categoryId,
-          paymentId: f.paymentId, date: m + '-' + pad(f.day), note: f.name, fixedId: f.id });
+          paymentId: f.paymentId, date: dt, note: f.name, fixedId: f.id });
       }
-      f.applied[m] = true;
+      f.done[dt] = true;
+      if (f.freq === 'monthly') f.applied[dt.slice(0, 7)] = true;   // für ältere App-Versionen
       changed = true;
-    }
+    });
   });
   if (changed) persist();
 }
 
 /* ---------- Zustand der Oberfläche ---------- */
 function newForm(prev) {
-  const s = db.settings;
-  const keep = (id, list) => list.some(x => x.id === id) ? id : (list[0] ? list[0].id : '');
+  const s = db.settings, df = s.defaults || {};
+  // Standardwert aus den Einstellungen, sonst das zuletzt verwendete, sonst das erste
+  const keep = (def, id, list) => list.some(x => x.id === def) ? def : list.some(x => x.id === id) ? id : (list[0] ? list[0].id : '');
   return {
     amount: '', note: '', date: todayStr(),
-    categoryId: keep(prev && prev.categoryId, s.expenseCategories),
-    paymentId: keep(prev && prev.paymentId, s.paymentMethods)
+    categoryId: keep(df.categoryId, prev && prev.categoryId, s.expenseCategories),
+    paymentId: keep(df.paymentId, prev && prev.paymentId, s.paymentMethods)
   };
 }
 function fixForm() {
@@ -758,10 +835,11 @@ function fixForm() {
   if (!s.paymentMethods.some(p => p.id === f.paymentId)) f.paymentId = s.paymentMethods[0] ? s.paymentMethods[0].id : '';
 }
 function newFixForm() {
-  const s = db.settings;
-  const cat = s.expenseCategories.find(c => c.group === 'Fixkosten') || s.expenseCategories[0];
-  const pay = s.paymentMethods.find(p => /giro|konto|lastschrift/i.test(p.name)) || s.paymentMethods[0];
-  return { name: '', amount: '', categoryId: cat ? cat.id : '', paymentId: pay ? pay.id : '', day: '1', start: ym(new Date()) };
+  const s = db.settings, df = s.defaults || {};
+  const cat = s.expenseCategories.find(c => c.id === df.fixedCategoryId) || s.expenseCategories.find(c => c.group === 'Fixkosten') || s.expenseCategories[0];
+  const pay = s.paymentMethods.find(p => p.id === df.fixedPaymentId) || s.paymentMethods.find(p => /bank|giro|konto|lastschrift/i.test(p.name)) || s.paymentMethods[0];
+  return { name: '', amount: '', categoryId: cat ? cat.id : '', paymentId: pay ? pay.id : '',
+    freq: FREQS[df.fixedFreq] ? df.fixedFreq : 'monthly', anchor: todayStr() };
 }
 const state = { tab: 'enter', month: ym(new Date()), editId: null, form: newForm(), focusId: null, unitPref: {},
   fixForm: newFixForm(), fixEditId: null };
@@ -858,7 +936,7 @@ function editEntry(id) {
   const e = db.entries.find(x => x.id === id);
   if (!e) return;
   state.editId = id;
-  state.form = { ...newForm(e), amount: centsToStr(e.amount), note: e.note || '', date: e.date };
+  state.form = { ...newForm(e), categoryId: e.categoryId, paymentId: e.paymentId, amount: centsToStr(e.amount), note: e.note || '', date: e.date };
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -963,10 +1041,26 @@ function viewReport() {
 }
 
 /* ---------- Fixkosten ---------- */
+const WEEKDAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+
+function rhythmText(f) {
+  const { y, m, d } = parseD(f.anchor);
+  switch (f.freq) {
+    case 'daily': return 'täglich';
+    case 'weekly': return 'wöchentlich (' + WEEKDAYS[new Date(y, m - 1, d).getDay()] + ')';
+    case 'monthly': return 'monatlich am ' + d + '.';
+    case 'yearly': return 'jährlich am ' + pad(d) + '.' + pad(m) + '.';
+    default: return FREQS[f.freq] + ' am ' + d + '.';
+  }
+}
+
+const perMonth = f => f.amount * PER_MONTH[f.freq];
+
 function fixFixForm() {
   const s = db.settings, f = state.fixForm;
   if (!s.expenseCategories.some(c => c.id === f.categoryId)) f.categoryId = newFixForm().categoryId;
   if (!s.paymentMethods.some(p => p.id === f.paymentId)) f.paymentId = newFixForm().paymentId;
+  if (!FREQS[f.freq]) f.freq = 'monthly';
   if (state.fixEditId && !db.fixed.some(x => x.id === state.fixEditId)) { state.fixEditId = null; state.fixForm = newFixForm(); }
 }
 
@@ -974,7 +1068,7 @@ function editFixed(id) {
   const x = db.fixed.find(i => i.id === id);
   if (!x) return;
   state.fixEditId = id;
-  state.fixForm = { name: x.name, amount: centsToStr(x.amount), categoryId: x.categoryId, paymentId: x.paymentId, day: String(x.day), start: x.start };
+  state.fixForm = { name: x.name, amount: centsToStr(x.amount), categoryId: x.categoryId, paymentId: x.paymentId, freq: x.freq, anchor: x.anchor };
   render();
   const el = document.getElementById('fixform');
   if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -990,29 +1084,41 @@ async function saveFixed() {
   const f = state.fixForm;
   const name = f.name.trim();
   const cents = parseAmount(f.amount);
-  const day = parseInt(f.day, 10);
   if (!name) return toast('Bitte eine Bezeichnung eingeben, z. B. Miete');
   if (!(cents > 0)) return toast('Bitte einen gültigen Betrag eingeben, z. B. 850,00');
   if (!f.categoryId || !f.paymentId) return toast('Bitte Kategorie und Zahlungsmittel wählen');
-  if (!(day >= 1 && day <= 28)) return toast('Bitte einen Tag zwischen 1 und 28 wählen');
-  const cur = ym(new Date());
+  if (!FREQS[f.freq]) return toast('Bitte einen Rhythmus wählen');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.anchor)) return toast('Bitte das Datum der ersten Buchung wählen');
+  const today = todayStr();
 
   if (state.fixEditId) {
     const x = db.fixed.find(i => i.id === state.fixEditId);
     if (x) {
-      const changed = x.name !== name || x.amount !== cents || x.categoryId !== f.categoryId || x.paymentId !== f.paymentId || x.day !== day;
-      const ent = db.entries.find(e => e.fixedId === x.id && e.date.slice(0, 7) === cur);
-      const alsoNow = changed && ent && await ask('Auch den bereits eingetragenen Eintrag für ' + monthLabel(cur) + ' anpassen?',
-        'Ja, anpassen', 'Nein, erst ab nächstem Monat');
-      Object.assign(x, { name, amount: cents, categoryId: f.categoryId, paymentId: f.paymentId, day });
-      if (alsoNow) Object.assign(ent, { amount: cents, categoryId: f.categoryId, paymentId: f.paymentId, date: cur + '-' + pad(day), note: name });
+      const valuesChanged = x.name !== name || x.amount !== cents || x.categoryId !== f.categoryId || x.paymentId !== f.paymentId;
+      const scheduleChanged = x.freq !== f.freq || x.anchor !== f.anchor;
+      const monthStart = ym(new Date()) + '-01';
+      const ents = db.entries.filter(e => e.fixedId === x.id && e.date >= monthStart && e.date <= today);
+      const alsoNow = valuesChanged && ents.length && await ask(
+        ents.length === 1
+          ? 'Auch die bereits eingetragene Buchung vom ' + fmtDate(ents[0].date) + ' anpassen?'
+          : 'Auch die ' + ents.length + ' bereits eingetragenen Buchungen aus ' + monthLabel(ym(new Date())) + ' anpassen?',
+        'Ja, anpassen', 'Nein, nur künftige');
+      Object.assign(x, { name, amount: cents, categoryId: f.categoryId, paymentId: f.paymentId });
+      if (scheduleChanged) {
+        // neuer Rhythmus gilt ab heute; Vergangenes wird nicht nachgebucht
+        Object.assign(x, { freq: f.freq, anchor: f.anchor, from: today, start: f.anchor.slice(0, 7), day: Math.min(28, parseInt(f.anchor.slice(8), 10)) });
+      }
+      if (alsoNow) ents.forEach(e => Object.assign(e, { amount: cents, categoryId: f.categoryId, paymentId: f.paymentId, note: name }));
     }
     state.fixEditId = null;
   } else {
-    if (!/^\d{4}-\d{2}$/.test(f.start)) return toast('Bitte den ersten Monat wählen');
-    const oldest = ym(new Date(new Date().getFullYear(), new Date().getMonth() - 24, 1));
-    if (f.start < oldest) return toast('Der erste Monat darf höchstens 24 Monate zurückliegen');
-    db.fixed.push({ id: uid(), name, amount: cents, categoryId: f.categoryId, paymentId: f.paymentId, day, start: f.start, applied: {} });
+    const back = (f.freq === 'daily' || f.freq === 'weekly') ? 12 : 24;
+    const o = new Date(); o.setMonth(o.getMonth() - back);
+    const oldest = o.getFullYear() + '-' + pad(o.getMonth() + 1) + '-' + pad(o.getDate());
+    if (f.anchor < oldest) return toast('Die erste Buchung darf höchstens ' + back + ' Monate zurückliegen');
+    db.fixed.push({ id: uid(), name, amount: cents, categoryId: f.categoryId, paymentId: f.paymentId,
+      freq: f.freq, anchor: f.anchor, done: {},
+      start: f.anchor.slice(0, 7), day: Math.min(28, parseInt(f.anchor.slice(8), 10)), applied: {} });
   }
   applyFixed();
   persist();
@@ -1024,7 +1130,7 @@ async function saveFixed() {
 async function deleteFixed() {
   const x = db.fixed.find(i => i.id === state.fixEditId);
   if (!x) return;
-  if (!await ask('„' + x.name + '“ löschen?\nBereits eingetragene Monate bleiben erhalten, es kommen aber keine neuen dazu.', 'Löschen', 'Abbrechen', true)) return;
+  if (!await ask('„' + x.name + '“ löschen?\nBereits eingetragene Buchungen bleiben erhalten, es kommen aber keine neuen dazu.', 'Löschen', 'Abbrechen', true)) return;
   db.fixed = db.fixed.filter(i => i.id !== x.id);
   persist();
   state.fixEditId = null;
@@ -1036,8 +1142,7 @@ async function deleteFixed() {
 function fixedCard(upd, inc) {
   fixFixForm();
   const s = db.settings, f = state.fixForm, editing = !!state.fixEditId;
-  const cur = ym(new Date());
-  const total = sumAmt(db.fixed);
+  const total = Math.round(db.fixed.reduce((a, x) => a + perMonth(x), 0));
 
   const shareEl = h('div', { class: 'sub' });
   upd.push(() => {
@@ -1046,31 +1151,34 @@ function fixedCard(upd, inc) {
   });
 
   const rows = db.fixed.map(x => {
-    const sub = [nameOf(s.expenseCategories, x.categoryId), nameOf(s.paymentMethods, x.paymentId), 'am ' + x.day + '.',
-      x.start > cur ? 'ab ' + monthLabel(x.start) : ''].filter(Boolean).join(' · ');
+    const next = nextDue(x);
+    const sub = [nameOf(s.expenseCategories, x.categoryId), nameOf(s.paymentMethods, x.paymentId), rhythmText(x),
+      next ? 'nächste: ' + fmtDate(next) : ''].filter(Boolean).join(' · ');
     return h('button', { class: 'entry' + (x.id === state.fixEditId ? ' editing' : ''), onclick: () => editFixed(x.id) },
-      h('span', { class: 'info' }, h('strong', null, x.name), h('small', null, sub)),
+      h('span', { class: 'info' }, h('strong', null, x.name), h('small', { class: 'wrap' }, sub)),
       h('span', { class: 'amt' }, money(x.amount)));
   });
 
-  const days = Array.from({ length: 28 }, (_, i) => String(i + 1));
   const form = h('div', { id: 'fixform', class: 'sep' },
     h('h2', null, editing ? 'Fixkosten bearbeiten' : 'Neue Fixkosten'),
     h('label', null, 'Bezeichnung'),
     h('input', { type: 'text', maxlength: '60', placeholder: 'z. B. Miete', autocomplete: 'off', 'aria-label': 'Bezeichnung',
       value: f.name, oninput: e => { f.name = e.target.value; } }),
-    h('label', null, 'Betrag pro Monat (€)'),
-    h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off', 'aria-label': 'Betrag pro Monat in Euro',
+    h('label', null, 'Betrag pro Buchung (€)'),
+    h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off', 'aria-label': 'Betrag pro Buchung in Euro',
       value: f.amount, oninput: e => { f.amount = e.target.value; } }),
+    h('label', null, 'Rhythmus'),
+    h('select', { 'aria-label': 'Rhythmus', value: f.freq, onchange: e => { f.freq = e.target.value; } },
+      Object.keys(FREQS).map(k => h('option', { value: k }, FREQS[k][0].toUpperCase() + FREQS[k].slice(1)))),
+    h('label', null, editing ? 'Stichtag (der Rhythmus zählt ab diesem Datum)' : 'Erste Buchung am'),
+    h('input', { type: 'date', 'aria-label': editing ? 'Stichtag' : 'Erste Buchung am', value: f.anchor, oninput: e => { f.anchor = e.target.value; } }),
+    h('p', { class: 'sub' }, editing
+      ? 'Ändert sich Rhythmus oder Stichtag, gilt das ab heute. Schon gebuchte Termine bleiben, wie sie sind.'
+      : 'Liegt das Datum in der Vergangenheit, werden die Buchungen bis heute nachgetragen. Fällt der Tag in einem Monat weg (z. B. der 31.), wird am letzten Tag des Monats gebucht.'),
     h('label', null, 'Kategorie'),
     selectFor(s.expenseCategories, f.categoryId, v => { f.categoryId = v; }, 'Kategorie'),
     h('label', null, 'Zahlungsmittel'),
     selectFor(s.paymentMethods, f.paymentId, v => { f.paymentId = v; }, 'Zahlungsmittel'),
-    h('label', null, 'Zahlung am (Tag im Monat)'),
-    h('select', { 'aria-label': 'Tag im Monat', value: String(f.day), onchange: e => { f.day = e.target.value; } },
-      days.map(d => h('option', { value: d }, d + '.'))),
-    !editing && h('label', null, 'Erster Monat'),
-    !editing && h('input', { type: 'month', 'aria-label': 'Erster Monat', value: f.start, oninput: e => { f.start = e.target.value; } }),
     h('button', { class: 'primary', onclick: saveFixed }, editing ? 'Änderung speichern' : 'Fixkosten hinzufügen'),
     editing && h('div', { class: 'row' },
       h('button', { onclick: cancelFixed }, 'Abbrechen'),
@@ -1078,9 +1186,9 @@ function fixedCard(upd, inc) {
 
   return h('div', { class: 'card' },
     h('h2', null, 'Fixkosten'),
-    h('p', { class: 'sub' }, 'Einmal eintragen: Sie werden jeden Monat automatisch als Ausgabe übernommen. Einzelne Monate kannst du unter „Eintragen“ anpassen.'),
+    h('p', { class: 'sub' }, 'Einmal eintragen: Sie werden im gewählten Rhythmus automatisch als Ausgabe gebucht. Einzelne Buchungen kannst du unter „Eintragen“ anpassen.'),
     rows.length ? rows : h('p', { class: 'muted' }, 'Noch keine Fixkosten angelegt.'),
-    rows.length ? h('div', { class: 'total' }, 'Summe pro Monat: ', h('strong', null, money(total))) : null,
+    rows.length ? h('div', { class: 'total' }, 'Umgerechnet pro Monat: ', h('strong', null, money(total))) : null,
     rows.length ? shareEl : null,
     form);
 }
@@ -1317,9 +1425,41 @@ async function remove(key, it) {
   if (!await ask('„' + it.name + '“ löschen?', 'Löschen', 'Abbrechen', true)) return;
   db.settings[key] = db.settings[key].filter(x => x.id !== it.id);
   if (key === 'expenseCategories') delete db.budget.categories[it.id];
+  Object.keys(db.settings.defaults).forEach(k => { if (db.settings.defaults[k] === it.id) db.settings.defaults[k] = ''; });
   persist();
   fixForm();
   render();
+}
+
+/* Standardwerte für neue Einträge und Fixkosten */
+function defaultsCard() {
+  const s = db.settings, df = s.defaults;
+  const apply = () => {
+    persist();
+    if (!state.editId) { const nf = newForm(); state.form.categoryId = nf.categoryId; state.form.paymentId = nf.paymentId; }
+    if (!state.fixEditId) { const nf = newFixForm(); Object.assign(state.fixForm, { freq: nf.freq, categoryId: nf.categoryId, paymentId: nf.paymentId }); }
+    toast('Gespeichert');
+  };
+  const pick = (list, key, empty, label) => h('select', { 'aria-label': label, value: df[key] || '',
+    onchange: e => { df[key] = e.target.value; apply(); } },
+    h('option', { value: '' }, empty), list.map(i => h('option', { value: i.id }, i.name)));
+  return h('div', { class: 'card' },
+    h('h2', null, 'Standardwerte'),
+    h('p', { class: 'sub' }, 'Diese Werte sind vorausgewählt, wenn du etwas Neues anlegst. Sie gelten auf allen deinen Geräten.'),
+    h('h2', { class: 'subh' }, 'Neue Ausgaben'),
+    h('label', null, 'Zahlungsmittel'),
+    pick(s.paymentMethods, 'paymentId', 'Zuletzt verwendetes', 'Standard-Zahlungsmittel für neue Ausgaben'),
+    h('label', null, 'Kategorie'),
+    pick(s.expenseCategories, 'categoryId', 'Zuletzt verwendete', 'Standard-Kategorie für neue Ausgaben'),
+    h('h2', { class: 'subh' }, 'Neue Fixkosten'),
+    h('label', null, 'Rhythmus'),
+    h('select', { 'aria-label': 'Standard-Rhythmus für Fixkosten', value: df.fixedFreq,
+      onchange: e => { df.fixedFreq = e.target.value; apply(); } },
+      Object.keys(FREQS).map(k => h('option', { value: k }, FREQS[k][0].toUpperCase() + FREQS[k].slice(1)))),
+    h('label', null, 'Zahlungsmittel'),
+    pick(s.paymentMethods, 'fixedPaymentId', 'Automatisch (Bank/Girokonto)', 'Standard-Zahlungsmittel für Fixkosten'),
+    h('label', null, 'Kategorie'),
+    pick(s.expenseCategories, 'fixedCategoryId', 'Automatisch (aus Gruppe Fixkosten)', 'Standard-Kategorie für Fixkosten'));
 }
 
 /* Datensicherung */
@@ -1425,6 +1565,7 @@ function viewSettings() {
     section('Ausgabenkategorien', 'expenseCategories', true),
     section('Einnahmenkategorien', 'incomeCategories', false),
     section('Zahlungsmittel', 'paymentMethods', false),
+    defaultsCard(),
     backupCard(),
     accountCard());
 }
@@ -1636,7 +1777,19 @@ setInterval(() => { if (document.visibilityState === 'visible' && phase === 'rea
 
 boot();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  // Neue Version: automatisch neu laden, aber nie mitten in eine Eingabe hinein
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return;
+    const go = () => { if (reloading) return; if (editingNow()) return setTimeout(go, 3000); reloading = true; location.reload(); };
+    go();
+  });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
 }
 </script>
 </body>
