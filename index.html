@@ -70,7 +70,8 @@ button.entry.editing{background:var(--soft)}
 .entry .info{display:flex;flex-direction:column;min-width:0}
 .entry .info small{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .entry .info small.wrap{white-space:normal;overflow:visible}
-.entry .amt{font-weight:600;white-space:nowrap}
+.entry .info{flex:1 1 auto}
+.entry .amt{font-weight:600;white-space:nowrap;flex:none}
 .item{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;border-top:1px solid var(--line);padding:8px 0}
 .item .iname{overflow-wrap:anywhere}
 .item button{width:48px;padding:0}
