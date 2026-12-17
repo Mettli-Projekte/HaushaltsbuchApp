@@ -1,0 +1,11 @@
+# Browsertests
+
+Testen die App aus dem Zweig gh-pages in Chromium (Playwright) mit nachgebautem Supabase
+(`mock-supabase.js`): mehrere Geräte, Abgleich, verschlüsselte Daten, Update von der alten Version.
+
+```bash
+git show origin/gh-pages:index.html > /tmp/old-index.html   # vor der Änderung: alte Version sichern
+node tests/run.js <Ordner mit gh-pages> /tmp/old-index.html /tmp/shots
+```
+
+Argumente: App-Ordner, optional die alte index.html (Versions- und Updatetest), optional ein Ordner für Screenshots (360 px hell/dunkel, 820 px).
