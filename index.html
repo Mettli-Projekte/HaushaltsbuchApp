@@ -122,10 +122,35 @@ details.fx[open] summary::after{content:'▴'}
 .pair{display:grid;grid-template-columns:minmax(0,1fr) 78px;gap:8px;margin-top:6px}
 .pair.three{grid-template-columns:minmax(0,1fr) 78px auto}
 .sep{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.chips button{min-height:44px;border-radius:22px;padding:0 14px;font-size:15px}
+.chips button[aria-pressed=true]{background:var(--soft);border-color:var(--green);color:var(--green);font-weight:600}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.chartwrap{margin-top:8px;touch-action:pan-y;-webkit-user-select:none;user-select:none}
+svg.chart{display:block;width:100%;height:auto}
+svg.chart text{fill:var(--muted);font-size:11px;font-family:inherit}
+svg.chart .grid{stroke:var(--line);stroke-width:1}
+svg.chart .zero{stroke:var(--muted);stroke-width:1}
+svg.chart .band{fill:var(--soft)}
+svg.chart .hit{fill:transparent;cursor:crosshair}
+svg.chart rect.c-in{fill:var(--green)}svg.chart rect.c-out{fill:var(--red)}svg.chart rect.c-int{fill:var(--fxtotal)}
+svg.chart path.ln{fill:none;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+svg.chart path.ln.c-bal{stroke:var(--green)}svg.chart path.ln.c-net{stroke:var(--text)}
+svg.chart path.area{fill:var(--green);opacity:.15;stroke:none}
+svg.chart circle{fill:var(--card);stroke-width:2}
+svg.chart circle.c-bal{stroke:var(--green)}svg.chart circle.c-net{stroke:var(--text)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted);margin-top:6px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.dot.c-in,.dot.c-bal{background:var(--green)}.dot.c-out{background:var(--red)}.dot.c-int{background:var(--fxtotal)}.dot.c-net{background:var(--text);height:3px;vertical-align:middle}
+.cinfo{margin-top:8px;font-size:15px}
+.cinfo .line{padding:6px 0}
+.cinfo .line:first-of-type{border-top:1px solid var(--line)}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:6}
 nav[hidden]{display:none}
 nav button{flex:1;border:0;border-radius:0;min-height:64px;background:none;color:var(--muted);font-size:13px;padding:0 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 nav button .ic{font-size:22px;line-height:1}
+nav button .sm{display:none}
+@media (max-width:420px){nav button .lg{display:none}nav button .sm{display:inline}}
 nav button.active{color:var(--green);font-weight:700}
 #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--toast);color:var(--toastInk);padding:12px 16px;border-radius:10px;max-width:90%;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:30;text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
@@ -144,7 +169,8 @@ nav button.active{color:var(--green);font-weight:700}
   <button data-tab="enter"><span class="ic">＋</span>Eintragen</button>
   <button data-tab="report"><span class="ic">▤</span>Auswertung</button>
   <button data-tab="budget"><span class="ic">％</span>Budget</button>
-  <button data-tab="settings"><span class="ic">⚙</span>Einstellungen</button>
+  <button data-tab="wealth"><span class="ic">↗</span>Vermögen</button>
+  <button data-tab="settings"><span class="ic">⚙</span><span class="lg">Einstellungen</span><span class="sm">Optionen</span></button>
 </nav>
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -156,11 +182,14 @@ nav button.active{color:var(--green);font-weight:700}
 const KEY = 'haushaltsbuch.v1';
 const GROUPS = ['Fixkosten', 'Variabel', 'Sparen'];
 const DEFAULT_PCT = { Fixkosten: 50, Variabel: 30, Sparen: 20 };
-const APP_VERSION = 3;   // Datenformat dieser Version; ältere Versionen gleichen dann nicht mehr ab
+const APP_VERSION = 4;   // Datenformat dieser Version; ältere Versionen gleichen dann nicht mehr ab
 const FREQS = { daily: 'täglich', weekly: 'wöchentlich', monthly: 'monatlich', quarterly: 'vierteljährlich', halfyear: 'halbjährlich', yearly: 'jährlich' };
 const FREQ_MONTHS = { monthly: 1, quarterly: 3, halfyear: 6, yearly: 12 };
 const PER_MONTH = { daily: 365 / 12, weekly: 52 / 12, monthly: 1, quarterly: 1 / 3, halfyear: 1 / 6, yearly: 1 / 12 };
 const ID_OK = /^[A-Za-z0-9_\-.~:@+]{1,120}$/;
+const isDate = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x);
+const SV_TYPES = { in: 'Einzahlung', out: 'Auszahlung', interest: 'Zinsen', balance: 'Kontostand' };
+const SV_SIGN = { in: 1, out: -1, interest: 1, balance: 0 };
 const eur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const clone = x => JSON.parse(JSON.stringify(x));
@@ -169,7 +198,7 @@ function defaults() {
   const ex = (name, group) => ({ id: uid(), name, group });
   const nm = name => ({ id: uid(), name });
   return {
-    version: 3,
+    version: 4,
     settings: {
       expenseCategories: [
         ex('Lebensmittel', 'Variabel'), ex('Restaurant & Café', 'Variabel'),
@@ -178,9 +207,10 @@ function defaults() {
         ex('Versicherungen', 'Fixkosten'), ex('Sparen', 'Sparen')
       ],
       incomeCategories: [nm('Lohn'), nm('Zinsen'), nm('Miete'), nm('Sonstiges')],
-      paymentMethods: [nm('Kreditkarte'), nm('Girocard'), nm('Bargeld')]
+      paymentMethods: [nm('Kreditkarte'), nm('Girocard'), nm('Bargeld')],
+      savingsAccounts: [{ id: 'tagesgeld', name: 'Tagesgeld' }]
     },
-    entries: [], income: [], incomeInit: {}, fixed: [],
+    entries: [], income: [], incomeInit: {}, fixed: [], savings: [],
     budget: { groupPercent: { ...DEFAULT_PCT }, categories: {} }
   };
 }
@@ -196,12 +226,12 @@ function valid(d) {
   return !!(d && typeof d === 'object' && d.settings &&
     isList(d.settings.expenseCategories) && isList(d.settings.incomeCategories) && isList(d.settings.paymentMethods) &&
     Array.isArray(d.entries) && d.entries.every(validEntry) &&
-    incomeOk && (d.fixed === undefined || Array.isArray(d.fixed)));
+    incomeOk && (d.fixed === undefined || Array.isArray(d.fixed)) && (d.savings === undefined || Array.isArray(d.savings)));
 }
 
 // Ergänzt fehlende Teile, räumt Ungültiges weg
 function normalize(d) {
-  d.version = 3;
+  d.version = 4;
   d.settings.expenseCategories.forEach(c => { if (!GROUPS.includes(c.group)) c.group = 'Variabel'; });
   d.entries = d.entries.filter(validEntry).map(e => {
     const x = { id: ID_OK.test(e.id) ? e.id : uid(), amount: e.amount, categoryId: String(e.categoryId || ''),
@@ -215,7 +245,6 @@ function normalize(d) {
   if (!d.incomeInit || typeof d.incomeInit !== 'object' || Array.isArray(d.incomeInit)) d.incomeInit = {};
   d.income.forEach(r => { d.incomeInit[r.month] = true; });
   Object.keys(d.incomeInit).forEach(m => { if (!/^\d{4}-\d{2}$/.test(m) || !d.incomeInit[m]) delete d.incomeInit[m]; });
-  const isDate = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x);
   d.fixed = (Array.isArray(d.fixed) ? d.fixed : [])
     .filter(f => f && typeof f.id === 'string' && typeof f.name === 'string' && Number.isFinite(f.amount) && f.amount > 0 &&
       typeof f.categoryId === 'string' && typeof f.paymentId === 'string' &&
@@ -237,6 +266,21 @@ function normalize(d) {
       if (isDate(f.from)) x.from = f.from;
       return x;
     });
+  // Vermögen: Konten (Tagesgeld & Co.) und Buchungen darauf
+  if (!isList(d.settings.savingsAccounts)) d.settings.savingsAccounts = [{ id: 'tagesgeld', name: 'Tagesgeld' }];
+  const accs = d.settings.savingsAccounts;
+  d.savings = (Array.isArray(d.savings) ? d.savings : [])
+    .filter(t => t && typeof t.id === 'string' && SV_TYPES[t.type] && Number.isFinite(t.amount) && t.amount >= 0 &&
+      isDate(t.date) && typeof t.accountId === 'string' && t.accountId)
+    .map(t => {
+      const x = { id: ID_OK.test(t.id) ? t.id : uid(), accountId: t.accountId, type: t.type, amount: Math.round(t.amount),
+        date: t.date, note: typeof t.note === 'string' ? t.note : '' };
+      if (Number.isFinite(t.created)) x.created = t.created;
+      return x;
+    });
+  d.savings.forEach(t => {   // Konto fehlt (z. B. gleichzeitig auf zwei Geräten geändert): wieder anlegen statt Buchungen zu verlieren
+    if (!accs.some(a => a.id === t.accountId)) accs.push({ id: t.accountId, name: t.accountId === 'tagesgeld' ? 'Tagesgeld' : 'Konto ' + (accs.length + 1) });
+  });
   const dfs = d.settings.defaults && typeof d.settings.defaults === 'object' ? d.settings.defaults : {};
   const known = (list, id) => typeof id === 'string' && list.some(x => x.id === id) ? id : '';
   d.settings.defaults = {
@@ -266,11 +310,11 @@ function normalize(d) {
 }
 
 /* Aufteilung in Dokumente der Datenbank:
-   settings · budget · inc_<Monat> · fix_<id> · e_<id>  (je eins pro Ausgabe) */
+   settings · budget · inc_<Monat> · fix_<id> · e_<id> (je eins pro Ausgabe) · sv_<id> (je eins pro Vermögensbuchung) */
 function toDocs(d) {
   const o = {
     settings: { expenseCategories: d.settings.expenseCategories, incomeCategories: d.settings.incomeCategories, paymentMethods: d.settings.paymentMethods,
-      defaults: d.settings.defaults, minApp: APP_VERSION },
+      savingsAccounts: d.settings.savingsAccounts, defaults: d.settings.defaults, minApp: APP_VERSION },
     budget: d.budget
   };
   d.entries.forEach(e => { o['e_' + e.id] = e; });
@@ -280,6 +324,7 @@ function toDocs(d) {
     (o[k] || (o[k] = { month: r.month, rows: [] })).rows.push({ id: r.id, categoryId: r.categoryId, amount: r.amount });
   });
   d.fixed.forEach(f => { o['fix_' + f.id] = f; });
+  d.savings.forEach(t => { o['sv_' + t.id] = t; });
   return o;
 }
 
@@ -288,8 +333,9 @@ function fromDocs(map) {
   const list = a => Array.isArray(a) ? a.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string').map(clone) : [];
   const d = {
     settings: { expenseCategories: list(s.expenseCategories), incomeCategories: list(s.incomeCategories), paymentMethods: list(s.paymentMethods),
+      savingsAccounts: Array.isArray(s.savingsAccounts) ? list(s.savingsAccounts) : undefined,
       defaults: s.defaults && typeof s.defaults === 'object' ? clone(s.defaults) : {} },
-    entries: [], income: [], incomeInit: {}, fixed: [], budget: map.budget ? clone(map.budget) : {}
+    entries: [], income: [], incomeInit: {}, fixed: [], savings: [], budget: map.budget ? clone(map.budget) : {}
   };
   Object.keys(map).sort().forEach(id => {
     const v = map[id];
@@ -307,6 +353,8 @@ function fromDocs(map) {
       });
     } else if (id.startsWith('fix_')) {
       d.fixed.push({ ...clone(v), id: id.slice(4) });
+    } else if (id.startsWith('sv_')) {
+      d.savings.push({ ...clone(v), id: id.slice(3) });
     }
   });
   return normalize(d);
@@ -321,7 +369,7 @@ function stable(v) {
 
 /* ---------- Speicher: lokal auf dem Gerät, verschlüsselt abgeglichen mit Supabase ----------
    Alles wird auf dem Gerät gespeichert und funktioniert offline. Beim Abgleich wird jedes Dokument
-   (settings, budget, inc_<Monat>, fix_<id>, e_<id>) mit AES-GCM verschlüsselt. Auch die Zeilen-IDs
+   (settings, budget, inc_<Monat>, fix_<id>, e_<id>, sv_<id>) mit AES-GCM verschlüsselt. Auch die Zeilen-IDs
    sind nur Prüfsummen (HMAC), damit Supabase weder Inhalte noch Monate oder Anzahlen pro Art sieht.
    Der Schlüssel entsteht aus deinem Verschlüsselungspasswort und verlässt das Gerät nie. */
 const SB_URL = 'https://ondctebdgckyhrvwwaxa.supabase.co';
@@ -556,6 +604,14 @@ function sync() {
   return syncing;
 }
 
+// Unterschiede, die nur durch die automatische Umstellung (normalize) nach einem Update entstehen,
+// zählen nicht als eigene Änderung – sonst würde ein frisch aktualisiertes Gerät neuere Einstellungen überschreiben
+function sameAsBase(docId, ls, bs) {
+  if (ls === bs) return true;
+  if (docId !== 'settings' || ls === null || bs === null) return false;
+  try { return stable(toDocs(fromDocs({ settings: JSON.parse(bs) })).settings) === ls; } catch (e) { return false; }
+}
+
 async function doSync() {
   // 1. Neues vom Server holen (mit 2 Minuten Überlappung, doppelt Geholtes schadet nicht)
   const since = new Date(Math.max(0, (syncMeta.lastPull || 0) - 120000)).toISOString();
@@ -589,7 +645,7 @@ async function doSync() {
     const rs = data === null ? null : stable(data);
     const ls = docId in local ? stable(local[docId]) : null;
     const bs = docId in base ? base[docId] : null;
-    if (ls !== bs) {                       // hier noch nicht hochgeladene Änderung: die gewinnt
+    if (!sameAsBase(docId, ls, bs)) {      // hier noch nicht hochgeladene Änderung: die gewinnt
       if (ls === rs) { if (rs === null) delete base[docId]; else base[docId] = rs; }
       continue;
     }
@@ -613,7 +669,7 @@ async function doSync() {
   const wasLoaded = loaded;
   loaded = true;
   saveLocal();
-  if (first && !state.editId) { state.form = newForm(); state.fixForm = newFixForm(); }   // Standardwerte vom Server übernehmen
+  if (first && !state.editId) { state.form = newForm(); state.fixForm = newFixForm(); state.svForm = newSvForm(); }   // Standardwerte vom Server übernehmen
   if (changed || !wasLoaded || first) requestRender();
   if (first) applyFixed();
 
@@ -680,6 +736,9 @@ const centsToStr = c => (c / 100).toFixed(2).replace('.', ',');
 const money = c => eur.format(c / 100);
 const fmtPct = v => String(Math.round(v * 100) / 100).replace('.', ',');
 const sumAmt = list => list.reduce((s, x) => s + x.amount, 0);
+const RANGES = { '6m': '6 Monate', '12m': '12 Monate', '24m': '2 Jahre', '60m': '5 Jahre', ytd: 'Dieses Jahr', all: 'Alles', custom: 'Eigener Zeitraum' };
+const RES = { month: 'Monate', quarter: 'Quartale', year: 'Jahre' };
+const signed = c => (c > 0 ? '+' : c < 0 ? '−' : '') + money(Math.abs(c));
 const nextMonth = m => { const [y, mo] = m.split('-').map(Number); return ym(new Date(y, mo, 1)); };
 
 function parseAmount(input) {
@@ -859,8 +918,26 @@ function newFixForm() {
   return { name: '', amount: '', categoryId: cat ? cat.id : '', paymentId: pay ? pay.id : '',
     freq: FREQS[df.fixedFreq] ? df.fixedFreq : 'monthly', anchor: todayStr() };
 }
+function newSvForm(prev) {
+  const accs = db.settings.savingsAccounts;
+  return {
+    type: prev && SV_TYPES[prev.type] && prev.type !== 'balance' ? prev.type : 'in',
+    accountId: prev && accs.some(a => a.id === prev.accountId) ? prev.accountId : (accs[0] ? accs[0].id : ''),
+    amount: '', date: todayStr(), note: ''
+  };
+}
+const CHART_DEF = { range: '12m', from: '', to: '', res: 'month', account: 'all', bal: true, mov: true, hh: true };
+function loadChart() {
+  const c = { ...CHART_DEF, ...(LS.get('chart') || {}) };
+  if (!RANGES[c.range]) c.range = '12m';
+  if (!RES[c.res]) c.res = 'month';
+  if (typeof c.account !== 'string') c.account = 'all';
+  ['bal', 'mov', 'hh'].forEach(k => { c[k] = c[k] !== false; });
+  return c;
+}
 const state = { tab: 'enter', month: ym(new Date()), editId: null, form: newForm(), focusId: null, unitPref: {},
-  fixForm: newFixForm(), fixEditId: null };
+  fixForm: newFixForm(), fixEditId: null,
+  svForm: newSvForm(), svEditId: null, svYear: new Date().getFullYear(), chart: loadChart() };
 
 function shiftMonth(delta) {
   const [y, m] = state.month.split('-').map(Number);
@@ -1463,6 +1540,397 @@ function viewBudget() {
   return wrap;
 }
 
+/* ---------- Ansicht: Vermögen (Tagesgeld & Co.) ----------
+   Buchungen: Einzahlung, Auszahlung, Zinsen und „Kontostand“ (setzt den Stand auf genau diesen Betrag,
+   als Startwert oder zum Abgleich mit dem Kontoauszug). */
+const svSort = (a, b) => a.date.localeCompare(b.date) || (a.created || 0) - (b.created || 0) || a.id.localeCompare(b.id);
+const svApply = (bal, t) => t.type === 'balance' ? t.amount : bal + SV_SIGN[t.type] * t.amount;
+const sumVals = o => Object.values(o).reduce((a, v) => a + v, 0);
+
+// Stand vor und nach jeder Buchung (je Konto)
+function svRunning() {
+  const bal = {}, out = {};
+  db.savings.slice().sort(svSort).forEach(t => {
+    const had = t.accountId in bal, b = bal[t.accountId] || 0, nb = svApply(b, t);
+    bal[t.accountId] = nb;
+    out[t.id] = { before: b, after: nb, hadBefore: had };
+  });
+  return out;
+}
+
+// Stand je Konto am Ende eines Tages
+function svBalances(date) {
+  const bal = {};
+  db.savings.filter(t => t.date <= date).sort(svSort).forEach(t => { bal[t.accountId] = svApply(bal[t.accountId] || 0, t); });
+  return bal;
+}
+
+function fixSvForm() {
+  const accs = db.settings.savingsAccounts, f = state.svForm;
+  if (!accs.some(a => a.id === f.accountId)) f.accountId = accs[0] ? accs[0].id : '';
+  if (!SV_TYPES[f.type]) f.type = 'in';
+  if (state.svEditId && !db.savings.some(t => t.id === state.svEditId)) { state.svEditId = null; state.svForm = newSvForm(); }
+}
+
+function saveSv() {
+  const f = state.svForm, isBal = f.type === 'balance';
+  const cents = parseAmount(f.amount);
+  if (!SV_TYPES[f.type]) return toast('Bitte die Art wählen');
+  if (Number.isNaN(cents) || (!isBal && !(cents > 0))) return toast(isBal ? 'Bitte den Kontostand eingeben, z. B. 10.000,00' : 'Bitte einen gültigen Betrag eingeben, z. B. 500,00');
+  if (!f.accountId) return toast('Bitte ein Konto wählen');
+  if (!isDate(f.date)) return toast('Bitte ein Datum wählen');
+  const data = { accountId: f.accountId, type: f.type, amount: cents, date: f.date, note: f.note.trim() };
+  if (state.svEditId) {
+    const t = db.savings.find(x => x.id === state.svEditId);
+    if (t) Object.assign(t, data);
+    state.svEditId = null;
+  } else {
+    db.savings.push({ id: uid(), created: Date.now(), ...data });
+  }
+  persist();
+  state.svYear = Number(f.date.slice(0, 4));
+  state.svForm = newSvForm(f);
+  toast('Gespeichert');
+  render();
+}
+
+function editSv(id) {
+  const t = db.savings.find(x => x.id === id);
+  if (!t) return;
+  state.svEditId = id;
+  state.svForm = { type: t.type, accountId: t.accountId, amount: centsToStr(t.amount), date: t.date, note: t.note || '' };
+  render();
+  const el = document.getElementById('svform');
+  if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function cancelSv() {
+  state.svEditId = null;
+  state.svForm = newSvForm(state.svForm);
+  render();
+}
+
+async function deleteSv() {
+  if (!await ask('Diese Buchung löschen?', 'Löschen', 'Abbrechen', true)) return;
+  db.savings = db.savings.filter(x => x.id !== state.svEditId);
+  persist();
+  state.svEditId = null;
+  state.svForm = newSvForm(state.svForm);
+  toast('Gelöscht');
+  render();
+}
+
+function svRow(t, run) {
+  const accs = db.settings.savingsAccounts;
+  const r = run[t.id] || { before: 0, after: 0 };
+  const title = (t.type === 'balance' ? 'Kontostand' : SV_TYPES[t.type]) + (accs.length > 1 ? ' · ' + nameOf(accs, t.accountId) : '');
+  const corr = t.type === 'balance' && r.hadBefore && r.after !== r.before ? 'Abweichung ' + signed(r.after - r.before) : '';
+  const sub = [fmtDate(t.date), t.note, corr, t.type !== 'balance' ? 'Stand danach ' + money(r.after) : ''].filter(Boolean).join(' · ');
+  const amt = t.type === 'balance' ? '= ' + money(t.amount) : signed(SV_SIGN[t.type] * t.amount);
+  return h('button', { class: 'entry' + (t.id === state.svEditId ? ' editing' : ''), onclick: () => editSv(t.id) },
+    h('span', { class: 'info' }, h('strong', null, title), h('small', { class: 'wrap' }, sub)),
+    h('span', { class: 'amt' + (t.type === 'out' ? ' neg' : t.type === 'balance' ? '' : ' pos') }, amt));
+}
+
+/* --- Diagramme (eigenes SVG, ohne Bibliothek) --- */
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs, text) {
+  const el = document.createElementNS(SVGNS, tag);
+  Object.entries(attrs || {}).forEach(([k, v]) => el.setAttribute(k, v));
+  if (text != null) el.textContent = text;
+  return el;
+}
+const axisFmt = new Intl.NumberFormat('de-DE', { notation: 'compact', maximumFractionDigits: 1 });
+const axisMoney = c => axisFmt.format(c / 100) + ' €';
+
+function niceScale(lo, hi) {
+  if (hi - lo < 100) hi = lo + 10000;
+  const raw = (hi - lo) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(x => x * mag).find(x => x >= raw);
+  const min = Math.floor(lo / step) * step, max = Math.ceil(hi / step) * step;
+  const ticks = [];
+  for (let v = min; v <= max + step / 2; v += step) ticks.push(Math.round(v));
+  return { min, max, ticks };
+}
+
+const chartWidth = () => Math.max(260, Math.min(560, window.innerWidth || 360) - 58);
+
+function chartRange() {
+  const c = state.chart, t = todayStr();
+  const back = { '6m': 6, '12m': 12, '24m': 24, '60m': 60 }[c.range];
+  if (back) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - back + 1); return [ym(d) + '-01', t]; }
+  if (c.range === 'ytd') return [t.slice(0, 4) + '-01-01', t];
+  if (c.range === 'all') {
+    const firsts = db.savings.map(x => x.date);
+    if (c.hh) firsts.push(...db.entries.map(x => x.date), ...db.income.filter(r => r.amount).map(r => r.month + '-01'));
+    const f = firsts.sort()[0];
+    return [f && f < t ? f : t.slice(0, 7) + '-01', t];
+  }
+  let a = isDate(c.from) ? c.from : t.slice(0, 4) + '-01-01', b = isDate(c.to) ? c.to : t;
+  if (a > b) [a, b] = [b, a];
+  return [a, b];
+}
+
+// Zeitraum in ganze Monate, Quartale oder Jahre teilen
+function chartPeriods(from, to, res) {
+  const out = [], step = res === 'year' ? 12 : res === 'quarter' ? 3 : 1;
+  let [y, m] = from.split('-').map(Number);
+  const [ty, tm] = to.split('-').map(Number);
+  m = Math.floor((m - 1) / step) * step + 1;
+  while ((y < ty || (y === ty && m <= tm)) && out.length < 600) {
+    const em = m + step - 1;
+    const months = [];
+    for (let k = 0; k < step; k++) months.push(y + '-' + pad(m + k));
+    let label, long;
+    if (res === 'month') {
+      label = new Date(y, m - 1, 1).toLocaleDateString('de-DE', { month: 'short' }).replace('.', '') + ' ' + String(y).slice(2);
+      long = monthLabel(months[0]);
+    } else if (res === 'quarter') {
+      const q = (m + 2) / 3;
+      label = 'Q' + q + ' ' + String(y).slice(2); long = q + '. Quartal ' + y;
+    } else { label = long = String(y); }
+    out.push({ start: months[0] + '-01', end: y + '-' + pad(em) + '-' + pad(daysIn(y, em)), months, label, long });
+    m += step;
+    if (m > 12) { m -= 12; y++; }
+  }
+  return out;
+}
+
+function wealthSeries(periods, acc) {
+  const txs = db.savings.filter(t => acc === 'all' || t.accountId === acc).sort(svSort);
+  const bal = {};
+  let i = 0;
+  while (i < txs.length && txs[i].date < periods[0].start) { const t = txs[i++]; bal[t.accountId] = svApply(bal[t.accountId] || 0, t); }
+  const startBal = sumVals(bal);
+  const balance = [], inn = [], out = [], interest = [];
+  periods.forEach(p => {
+    let a = 0, o = 0, z = 0;
+    while (i < txs.length && txs[i].date <= p.end) {
+      const t = txs[i++];
+      bal[t.accountId] = svApply(bal[t.accountId] || 0, t);
+      if (t.type === 'in') a += t.amount; else if (t.type === 'out') o += t.amount; else if (t.type === 'interest') z += t.amount;
+    }
+    balance.push(sumVals(bal)); inn.push(a); out.push(o); interest.push(z);
+  });
+  return { startBal, balance, inn, out, interest };
+}
+
+function householdSeries(periods) {
+  return periods.map(p => ({
+    inc: p.months.reduce((a, m) => a + incomeTotal(m), 0),
+    exp: sumAmt(db.entries.filter(e => e.date >= p.start && e.date <= p.end))
+  }));
+}
+
+/* Ein Diagramm: gestapelte Balken (nach oben positiv, nach unten negativ) und/oder eine Linie.
+   Antippen oder Überfahren zeigt die Werte des Zeitabschnitts darunter an. */
+function drawChart(periods, { stacks = [], line = null, area = false, info, label }) {
+  const W = chartWidth(), H = 220, L = 62, R = 10, T = 12, B = 28;
+  const n = periods.length, pw = W - L - R, ph = H - T - B, bw = pw / n;
+  let lo = 0, hi = 0;
+  for (let i = 0; i < n; i++) {
+    let p = 0, q = 0;
+    stacks.forEach(s => { const v = s.sign * s.values[i]; if (v > 0) p += v; else q += v; });
+    hi = Math.max(hi, p); lo = Math.min(lo, q);
+    if (line) { hi = Math.max(hi, line.values[i]); lo = Math.min(lo, line.values[i]); }
+  }
+  const sc = niceScale(lo, hi);
+  const y = v => T + ph - (v - sc.min) / (sc.max - sc.min) * ph;
+  const x = i => L + bw * (i + 0.5);
+  const el = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H, class: 'chart', role: 'img', 'aria-label': label });
+  sc.ticks.forEach(v => {
+    el.append(svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : 'grid' }));
+    el.append(svg('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }, axisMoney(v)));
+  });
+  const band = svg('rect', { x: L, y: T, width: bw, height: ph, class: 'band' });
+  el.append(band);
+  const barW = Math.max(1, Math.min(32, bw * 0.68));
+  for (let i = 0; i < n; i++) {
+    let up = 0, down = 0;
+    stacks.forEach(s => {
+      const v = s.sign * s.values[i];
+      if (!v) return;
+      const a = v > 0 ? up : down, b = a + v;
+      el.append(svg('rect', { x: x(i) - barW / 2, y: Math.min(y(a), y(b)), width: barW, height: Math.max(1, Math.abs(y(a) - y(b))), class: s.cls }));
+      if (v > 0) up = b; else down = b;
+    });
+  }
+  if (line) {
+    const pts = line.values.map((v, i) => x(i).toFixed(1) + ',' + y(v).toFixed(1));
+    if (area && n > 1) el.append(svg('path', { d: 'M' + x(0) + ',' + y(Math.max(sc.min, 0)) + ' L' + pts.join(' L') + ' L' + x(n - 1) + ',' + y(Math.max(sc.min, 0)) + ' Z', class: 'area ' + line.cls }));
+    if (n > 1) el.append(svg('path', { d: 'M' + pts.join(' L'), class: 'ln ' + line.cls }));
+    if (n <= 40) line.values.forEach((v, i) => el.append(svg('circle', { cx: x(i), cy: y(v), r: n > 24 ? 2 : 3, class: line.cls })));
+  }
+  const maxLabels = Math.max(1, Math.floor(pw / 54)), every = Math.ceil(n / maxLabels);
+  for (let i = (n - 1) % every; i < n; i += every) {
+    const anchor = x(i) - 24 < L - 8 ? 'start' : x(i) + 24 > W ? 'end' : 'middle';
+    el.append(svg('text', { x: anchor === 'start' ? L : anchor === 'end' ? W - R : x(i), y: H - 8, 'text-anchor': anchor }, periods[i].label));
+  }
+  el.append(svg('rect', { x: L, y: T, width: pw, height: ph, class: 'hit' }));
+
+  const infoEl = h('div', { class: 'cinfo', 'aria-live': 'polite' });
+  const select = i => {
+    band.setAttribute('x', L + bw * i);
+    infoEl.replaceChildren(h('div', { class: 'sub' }, periods[i].long),
+      ...info(i).map(([lab, val, cls]) => h('div', { class: 'line' }, h('span', null, cls ? h('i', { class: 'dot ' + cls }) : null, lab), h('strong', null, val))));
+  };
+  const pick = e => {
+    const r = el.getBoundingClientRect();
+    if (!r.width) return;
+    const px = (e.clientX - r.left) * W / r.width;
+    select(Math.min(n - 1, Math.max(0, Math.floor((px - L) / bw))));
+  };
+  el.addEventListener('pointerdown', pick);
+  el.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.buttons) pick(e); });
+  select(n - 1);
+  const legend = [...stacks, ...(line && line.legend ? [line] : [])];
+  return [legend.length > 1 ? h('div', { class: 'legend' }, legend.map(s => h('span', null, h('i', { class: 'dot ' + s.cls }), s.label))) : null,
+    h('div', { class: 'chartwrap' }, el), infoEl];
+}
+
+function setChart(patch) {
+  Object.assign(state.chart, patch);
+  LS.set('chart', state.chart);
+  render();
+}
+
+function chartsSection() {
+  const c = state.chart, accs = db.settings.savingsAccounts;
+  if (c.account !== 'all' && !accs.some(a => a.id === c.account)) c.account = 'all';
+  const [from, to] = chartRange();
+  const periods = chartPeriods(from, to, c.res);
+  const unit = { month: 'Monats', quarter: 'Quartals', year: 'Jahres' }[c.res];
+  const chip = (k, label) => h('button', { 'aria-pressed': c[k] ? 'true' : 'false', onclick: () => setChart({ [k]: !c[k] }) }, label);
+  const wrap = h('div');
+
+  wrap.append(h('div', { class: 'card' },
+    h('h2', null, 'Diagramme'),
+    h('div', { class: 'two' },
+      h('div', null, h('label', null, 'Zeitraum'),
+        h('select', { 'aria-label': 'Zeitraum', value: c.range,
+          onchange: e => setChart(e.target.value === 'custom' ? { range: 'custom', from, to } : { range: e.target.value }) },
+          Object.keys(RANGES).map(k => h('option', { value: k }, RANGES[k])))),
+      h('div', null, h('label', null, 'Einteilung'),
+        h('select', { 'aria-label': 'Einteilung', value: c.res, onchange: e => setChart({ res: e.target.value }) },
+          Object.keys(RES).map(k => h('option', { value: k }, RES[k]))))),
+    c.range === 'custom' && h('div', { class: 'two' },
+      h('div', null, h('label', null, 'Von'), h('input', { type: 'date', 'aria-label': 'Von', value: from, onchange: e => { if (isDate(e.target.value)) setChart({ from: e.target.value }); } })),
+      h('div', null, h('label', null, 'Bis'), h('input', { type: 'date', 'aria-label': 'Bis', value: to, onchange: e => { if (isDate(e.target.value)) setChart({ to: e.target.value }); } }))),
+    accs.length > 1 && [h('label', null, 'Konto'),
+      h('select', { 'aria-label': 'Konto', value: c.account, onchange: e => setChart({ account: e.target.value }) },
+        h('option', { value: 'all' }, 'Alle Konten'), accs.map(a => h('option', { value: a.id }, a.name)))],
+    h('label', null, 'Anzeigen'),
+    h('div', { class: 'chips' }, chip('bal', 'Kontostand'), chip('mov', 'Ein- und Auszahlungen'), chip('hh', 'Haushalt')),
+    h('p', { class: 'sub' }, fmtDate(periods[0].start) + ' bis ' + fmtDate(periods[periods.length - 1].end) + ' · ' + periods.length + ' ' +
+      (periods.length === 1 ? { month: 'Monat', quarter: 'Quartal', year: 'Jahr' }[c.res] : RES[c.res]) +
+      '. Tippe auf ein Diagramm, um die Werte eines ' + unit + ' zu sehen.'),
+    c.res === 'month' && periods.length > 36 ? h('p', { class: 'sub' }, 'Tipp: Für lange Zeiträume sind Quartale oder Jahre übersichtlicher.') : null));
+
+  const accName = c.account === 'all' ? (accs.length > 1 ? 'alle Konten' : '') : nameOf(accs, c.account);
+  const noSv = !db.savings.length;
+  if (c.bal || c.mov) {
+    const ws = wealthSeries(periods, c.account);
+    if (c.bal) wrap.append(h('div', { class: 'card' },
+      h('h2', null, 'Kontostand' + (accName ? ' · ' + accName : '')),
+      h('p', { class: 'sub' }, 'Stand am Ende jedes ' + unit),
+      noSv ? h('p', { class: 'muted' }, 'Noch keine Buchungen.') : drawChart(periods, {
+        label: 'Kontostand im Zeitverlauf', area: true,
+        line: { values: ws.balance, cls: 'c-bal', label: 'Kontostand' },
+        info: i => {
+          const prev = i ? ws.balance[i - 1] : ws.startBal;
+          return [['Kontostand', money(ws.balance[i]), 'c-bal'], ['Veränderung', signed(ws.balance[i] - prev), '']];
+        } })));
+    if (c.mov) wrap.append(h('div', { class: 'card' },
+      h('h2', null, 'Ein- und Auszahlungen' + (accName ? ' · ' + accName : '')),
+      noSv ? h('p', { class: 'muted' }, 'Noch keine Buchungen.') : drawChart(periods, {
+        label: 'Einzahlungen, Zinsen und Auszahlungen je Zeitabschnitt',
+        stacks: [
+          { label: 'Einzahlungen', cls: 'c-in', sign: 1, values: ws.inn },
+          { label: 'Zinsen', cls: 'c-int', sign: 1, values: ws.interest },
+          { label: 'Auszahlungen', cls: 'c-out', sign: -1, values: ws.out }],
+        info: i => [['Einzahlungen', money(ws.inn[i]), 'c-in'], ['Zinsen', money(ws.interest[i]), 'c-int'],
+          ['Auszahlungen', money(ws.out[i]), 'c-out'], ['Netto', signed(ws.inn[i] + ws.interest[i] - ws.out[i]), '']] })));
+  }
+  if (c.hh) {
+    const hs = householdSeries(periods);
+    const saldo = hs.map(x => x.inc - x.exp);
+    wrap.append(h('div', { class: 'card' },
+      h('h2', null, 'Haushalt: Einnahmen und Ausgaben'),
+      h('p', { class: 'sub' }, 'Aus „Budget“ (Einnahmen) und „Eintragen“ (Ausgaben)'),
+      drawChart(periods, {
+        label: 'Einnahmen, Ausgaben und Saldo des Haushaltsbuchs',
+        stacks: [
+          { label: 'Einnahmen', cls: 'c-in', sign: 1, values: hs.map(x => x.inc) },
+          { label: 'Ausgaben', cls: 'c-out', sign: -1, values: hs.map(x => x.exp) }],
+        line: { values: saldo, cls: 'c-net', label: 'Saldo', legend: true },
+        info: i => [['Einnahmen', money(hs[i].inc), 'c-in'], ['Ausgaben', money(hs[i].exp), 'c-out'], ['Saldo', signed(saldo[i]), 'c-net']] })));
+  }
+  return wrap;
+}
+
+function viewWealth() {
+  fixSvForm();
+  const s = db.settings, accs = s.savingsAccounts, f = state.svForm, editing = !!state.svEditId;
+  const today = todayStr(), year = today.slice(0, 4);
+  const run = svRunning();
+  const now = svBalances(today);
+  const total = sumVals(now);
+  const diff = total - sumVals(svBalances((Number(year) - 1) + '-12-31'));
+  const ytd = { in: 0, out: 0, interest: 0 };
+  db.savings.forEach(t => { if (t.type !== 'balance' && t.date.startsWith(year) && t.date <= today) ytd[t.type] += t.amount; });
+  const wrap = h('div');
+
+  wrap.append(h('div', { class: 'card' },
+    h('div', { class: 'sub' }, 'Vermögen · Stand heute'),
+    h('div', { class: 'big' }, money(total)),
+    db.savings.length
+      ? h('div', { class: 'sub' + (diff < 0 ? ' neg' : '') }, signed(diff) + ' seit Jahresbeginn')
+      : h('div', { class: 'sub' }, 'Noch keine Buchungen. Trag als Erstes deinen aktuellen Kontostand ein (Art „Kontostand“).'),
+    accs.length > 1 && h('div', { class: 'sep' }, accs.map(a => h('div', { class: 'line' }, h('span', null, a.name), h('strong', null, money(now[a.id] || 0))))),
+    h('h2', { class: 'subh' }, 'Im Jahr ' + year),
+    h('div', { class: 'kpis' }, kpi('Einzahlungen', money(ytd.in)), kpi('Auszahlungen', money(ytd.out)), kpi('Zinsen', money(ytd.interest)))));
+
+  if (!accs.length) {
+    wrap.append(h('div', { class: 'card hint' }, 'Lege zuerst in den Einstellungen unter „Konten für Vermögen“ ein Konto an, z. B. Tagesgeld.'));
+  } else {
+    const isBal = f.type === 'balance';
+    wrap.append(h('div', { class: 'card', id: 'svform' },
+      h('h2', null, editing ? 'Buchung bearbeiten' : 'Neue Buchung'),
+      h('label', null, 'Art'),
+      h('select', { 'aria-label': 'Art der Buchung', value: f.type, onchange: e => { f.type = e.target.value; render(); } },
+        Object.keys(SV_TYPES).map(k => h('option', { value: k }, k === 'balance' ? 'Kontostand (laut Bank)' : SV_TYPES[k]))),
+      accs.length > 1 && [h('label', null, 'Konto'), selectFor(accs, f.accountId, v => { f.accountId = v; }, 'Konto')],
+      h('label', null, isBal ? 'Kontostand an diesem Tag (€)' : 'Betrag (€)'),
+      h('input', { class: 'amount', type: 'text', inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off',
+        'aria-label': isBal ? 'Kontostand in Euro' : 'Betrag in Euro', value: f.amount, oninput: e => { f.amount = e.target.value; } }),
+      isBal && h('p', { class: 'sub' }, 'Setzt den Kontostand an diesem Tag auf genau diesen Betrag – als Startwert oder zum Abgleich mit dem Kontoauszug. Eine Abweichung zählt nicht als Ein- oder Auszahlung.'),
+      h('label', null, 'Datum'),
+      h('input', { type: 'date', 'aria-label': 'Datum', value: f.date, oninput: e => { f.date = e.target.value; } }),
+      h('label', null, 'Notiz (optional)'),
+      h('input', { type: 'text', maxlength: '120', 'aria-label': 'Notiz', value: f.note, oninput: e => { f.note = e.target.value; } }),
+      h('button', { class: 'primary', onclick: saveSv }, editing ? 'Änderung speichern' : 'Speichern'),
+      editing && h('div', { class: 'row' },
+        h('button', { onclick: cancelSv }, 'Abbrechen'),
+        h('button', { class: 'danger', onclick: deleteSv }, 'Löschen'))));
+  }
+
+  const yr = String(state.svYear);
+  const list = db.savings.filter(t => t.date.startsWith(yr)).sort((a, b) => svSort(b, a));
+  const sums = { in: 0, out: 0, interest: 0 };
+  list.forEach(t => { if (t.type !== 'balance') sums[t.type] += t.amount; });
+  const shiftYear = d => { state.svYear += d; render(); };
+  wrap.append(h('div', { class: 'card' },
+    h('div', { class: 'monthnav' },
+      h('button', { 'aria-label': 'Vorheriges Jahr', onclick: () => shiftYear(-1) }, '‹'),
+      h('strong', null, 'Buchungen ' + yr),
+      h('button', { 'aria-label': 'Nächstes Jahr', onclick: () => shiftYear(1) }, '›')),
+    list.length ? h('div', { class: 'total' }, 'Ein ', h('strong', null, money(sums.in)), ' · Aus ', h('strong', null, money(sums.out)), ' · Zinsen ', h('strong', null, money(sums.interest))) : null,
+    list.length ? list.map(t => svRow(t, run)) : h('p', { class: 'muted' }, 'Keine Buchungen in ' + yr + '.')));
+
+  wrap.append(chartsSection());
+  return wrap;
+}
+
 /* ---------- Ansicht: Einstellungen ---------- */
 function groupSelect(value, onChange, label) {
   return h('select', { 'aria-label': label, value, onchange: e => onChange(e.target.value) },
@@ -1518,7 +1986,8 @@ async function remove(key, it) {
     (key === 'paymentMethods' && e.paymentId === it.id)) ||
     (key === 'incomeCategories' && db.income.some(r => r.categoryId === it.id)) ||
     (key === 'expenseCategories' && db.fixed.some(f => f.categoryId === it.id)) ||
-    (key === 'paymentMethods' && db.fixed.some(f => f.paymentId === it.id));
+    (key === 'paymentMethods' && db.fixed.some(f => f.paymentId === it.id)) ||
+    (key === 'savingsAccounts' && db.savings.some(t => t.accountId === it.id));
   if (used) return toast('„' + it.name + '“ wird verwendet und kann nicht gelöscht werden');
   if (!await ask('„' + it.name + '“ löschen?', 'Löschen', 'Abbrechen', true)) return;
   db.settings[key] = db.settings[key].filter(x => x.id !== it.id);
@@ -1590,8 +2059,8 @@ async function importText(text) {
   const n = d.entries.length;
   if (!await ask('Alle aktuellen Daten durch die Sicherung ersetzen?\nDas gilt für alle deine Geräte.\n(' + n + (n === 1 ? ' Ausgabe' : ' Ausgaben') + ' in der Sicherung)', 'Ersetzen', 'Abbrechen', true)) return;
   db = normalize(d);
-  state.editId = null; state.fixEditId = null;
-  state.form = newForm(); state.fixForm = newFixForm();
+  state.editId = null; state.fixEditId = null; state.svEditId = null;
+  state.form = newForm(); state.fixForm = newFixForm(); state.svForm = newSvForm();
   persist();
   render();
   toast('Import gestartet – wird synchronisiert');
@@ -1663,14 +2132,15 @@ function viewSettings() {
     section('Ausgabenkategorien', 'expenseCategories', true),
     section('Einnahmenkategorien', 'incomeCategories', false),
     section('Zahlungsmittel', 'paymentMethods', false),
+    section('Konten für „Vermögen“', 'savingsAccounts', false),
     defaultsCard(),
     backupCard(),
     accountCard());
 }
 
 /* ---------- Anzeige ---------- */
-const TITLES = { enter: 'Haushaltsbuch', report: 'Auswertung', budget: 'Budget', settings: 'Einstellungen' };
-const VIEWS = { enter: viewEnter, report: viewReport, budget: viewBudget, settings: viewSettings };
+const TITLES = { enter: 'Haushaltsbuch', report: 'Auswertung', budget: 'Budget', wealth: 'Vermögen', settings: 'Einstellungen' };
+const VIEWS = { enter: viewEnter, report: viewReport, budget: viewBudget, wealth: viewWealth, settings: viewSettings };
 let renderPending = false;
 
 const editingNow = () => {
@@ -1807,7 +2277,7 @@ function enterReady() {
   loaded = false;
   if (confirmed && st && valid(st)) { db = normalize(st); loaded = true; }
   else { base = {}; syncMeta = { lastPull: 0, initial: false }; confirmed = false; }   // sicher neu laden
-  state.form = newForm(); state.fixForm = newFixForm();
+  state.form = newForm(); state.fixForm = newFixForm(); state.svForm = newSvForm(); state.svEditId = null;
   render();
   sync();
 }
@@ -1869,6 +2339,16 @@ async function boot() {
 }
 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(200); });
+// Diagramme an neue Breite anpassen (z. B. iPad gedreht)
+let lastW = window.innerWidth, resizeT;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeT);
+  resizeT = setTimeout(() => {
+    if (window.innerWidth === lastW) return;
+    lastW = window.innerWidth;
+    if (phase === 'ready' && state.tab === 'wealth') requestRender();
+  }, 250);
+});
 window.addEventListener('online', () => scheduleSync(200));
 window.addEventListener('offline', () => { if (phase === 'ready') { syncState = 'offline'; updateSync(); } });
 setInterval(() => { if (document.visibilityState === 'visible' && phase === 'ready') sync(); }, 60000);
