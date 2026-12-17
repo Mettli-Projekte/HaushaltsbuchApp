@@ -22,6 +22,10 @@ Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Wind
   (YYYY-MM-DD), Monatsende-Kappung (31. → letzter Tag), done-Map je Termin, optional
   from (Rhythmusänderung gilt ab heute). Felder start/day/applied nur noch für alte
   Versionen mitgeführt. Gebuchte Termine: Eintrag-ID "fx-<fixId>-<YYYY-MM-DD>".
+- Vermögen (Tab): Konten in settings.savingsAccounts (Standard id "tagesgeld"), Buchungen
+  db.savings {id, accountId, type in/out/interest/balance, amount, date, note, created};
+  "balance" setzt den Stand absolut (Startwert/Abgleich). Diagramme (eigenes SVG): Kontostand,
+  Ein-/Auszahlungen, Haushalt; Zeitraum/Einteilung/Konto, Einstellung lokal in hb.chart.
 - Einstellungen: Kategorien, Einnahmenarten, Zahlungsmittel, Standardwerte
   (settings.defaults: paymentId, categoryId, fixedFreq, fixedPaymentId,
   fixedCategoryId), Datensicherung (Datei/Kopieren, Import Datei/Text),
@@ -38,13 +42,14 @@ Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Wind
 - Verschlüsselung: PBKDF2-SHA256 600.000 Runden aus Verschlüsselungspasswort + Salz →
   AES-256-GCM (Payload, AAD = Zeilen-ID) + HMAC-SHA256 (Zeilen-ID = "r" + 32 Hex).
   Zeile "meta" enthält Salz, Runden, verschlüsselten Prüfwert.
-- Dokumente: settings, budget, inc_<YYYY-MM>, fix_<id>, e_<id>.
+- Dokumente: settings, budget, inc_<YYYY-MM>, fix_<id>, e_<id>, sv_<id>.
 - Abgleich: holen ab lastPull minus 2 Minuten, lokal nicht hochgeladene Änderung
   gewinnt, sonst Server; hochladen per Upsert (merge-duplicates) in 200er-Blöcken.
-  Erster Abgleich startet mit leerem lokalen Stand.
-- APP_VERSION = 3; settings.minApp schützt vor Abgleich mit veralteter Version.
+  Erster Abgleich startet mit leerem lokalen Stand. Unterschiede in settings, die nur aus
+  normalize() stammen, zählen nicht als lokale Änderung (sameAsBase).
+- APP_VERSION = 4; settings.minApp schützt vor Abgleich mit veralteter Version.
 - Service Worker: network-first, nur eigene Dateien. Bei jedem Release CACHE in sw.js
-  hochzählen (aktuell haushaltsbuch-v5); Seite lädt bei neuem SW automatisch neu,
+  hochzählen (aktuell haushaltsbuch-v6); Seite lädt bei neuem SW automatisch neu,
   aber nie während einer Eingabe.
 
 ## Konventionen
@@ -58,8 +63,8 @@ Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Wind
 
 ## Arbeitsweise
 - Vor jedem Push im echten Browser testen (Playwright mit nachgebautem Supabase,
-  zwei Geräte); die Tests lagen bisher nur im Arbeitsordner des alten Chats, also
-  bei Bedarf neu aufbauen und am besten mit ins Repo (main, Ordner tests/).
+  mehrere Geräte): tests/ auf main, siehe tests/README.md. Bei Formatänderungen auch den
+  Test mit der alten index.html laufen lassen.
 - Commits auf gh-pages, CACHE in sw.js hochzählen, kurz auf Deutsch erklären, was
   sich ändert und was der Nutzer tun muss.
 - Nie nach Passwörtern, Secret Key oder Datenbank-Passwort fragen.
