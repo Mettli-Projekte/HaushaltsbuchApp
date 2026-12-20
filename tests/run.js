@@ -178,6 +178,7 @@ const bigText = page => page.locator('.big').first().textContent();
       await tab(P, 'report');
       const rc = (await P.locator('.card', { hasText: 'Fixkosten im Monat gesamt' }).textContent()).replace(/\u00a0/g, ' ');
       ok(rc.includes('Fixkosten im Monat gesamt100,00 €') && rc.includes('(wie unter „Budget“): 110,00 €'), 'Auswertung zeigt fällig (100 €) und Durchschnitt (110 €)');
+      ok(/VersicherungØ 10,00 €jährlich am 01\.\d\d\. · in .*: 0,00 € · nächste Buchung am 01\./.test(rc), 'Aufschlüsselung nennt den noch nicht fälligen Posten');
       const top = (await P.locator('.card').first().textContent()).replace(/\u00a0/g, ' ');
       ok(top.includes('Inkl. noch geplanter Fixkosten') && top.includes('Geplante Fixkosten100,00 €'), 'Monatssumme inkl. geplanter Fixkosten: ' + top);
     } else console.log('  (Monatsende: Test für geplante Fixkosten übersprungen)');
