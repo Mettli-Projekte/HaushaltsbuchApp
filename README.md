@@ -3,8 +3,9 @@
 Ein einfaches, werbefreies Haushaltsbuch als Web-App für Android-Handy, iPad und Windows-PC.
 Alle Geräte zeigen denselben Stand, die Daten werden vor dem Abgleich auf dem Gerät verschlüsselt.
 
-Die App selbst liegt im Zweig `gh-pages` und wird über GitHub Pages veröffentlicht
-(Adresse: Repository → Settings → Pages).
+**Zur App: https://mettli-projekte.github.io/HaushaltsbuchApp/**
+
+Die App selbst liegt im Zweig `gh-pages` und wird von dort über GitHub Pages veröffentlicht.
 
 ## Funktionen
 
@@ -36,7 +37,7 @@ Es lässt sich **nicht zurücksetzen** – am besten in einem Passwort-Manager a
 
 ## Einrichtung
 
-**Erstes Gerät:** App-Adresse öffnen, anmelden, Verschlüsselungspasswort (mindestens 10 Zeichen,
+**Erstes Gerät:** die [App](https://mettli-projekte.github.io/HaushaltsbuchApp/) öffnen, anmelden, Verschlüsselungspasswort (mindestens 10 Zeichen,
 anders als das Login-Passwort) zweimal eingeben. Warten, bis oben rechts „Synchronisiert ✓“ steht.
 
 **Weitere Geräte:** anmelden und bei „Entsperren“ das Verschlüsselungspasswort eingeben (einmal pro Gerät).
