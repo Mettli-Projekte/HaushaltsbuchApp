@@ -12,7 +12,8 @@ Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Wind
 
 ## Funktionen
 - Eintragen: Betrag, Kategorie, Zahlungsmittel, Datum, Notiz; bearbeiten/löschen.
-- Auswertung: Einnahmen/Ausgaben/Saldo, Kreditkartensumme (Zahlungsmittel mit "kredit"
+- Auswertung (Umschalter Monat/Jahr): Einnahmen/Ausgaben/Saldo, dazu inkl. geplanter Fixkosten
+  (fixedMonth().planned), Zeilen aufklappbar mit einzelnen Ausgaben (drop()), Kreditkartensumme (Zahlungsmittel mit "kredit"
   im Namen), nach Zahlungsmittel, Budgetbalken nach Gruppen und Kategorien,
   Karte "Fixkosten im Monat" (zwei Balken: bereits abgebucht vs. Monatssumme,
   aufklappbare Einzelposten).
@@ -49,7 +50,7 @@ Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Wind
   normalize() stammen, zählen nicht als lokale Änderung (sameAsBase).
 - APP_VERSION = 4; settings.minApp schützt vor Abgleich mit veralteter Version.
 - Service Worker: network-first, nur eigene Dateien. Bei jedem Release CACHE in sw.js
-  hochzählen (aktuell haushaltsbuch-v6); Seite lädt bei neuem SW automatisch neu,
+  hochzählen (aktuell haushaltsbuch-v7); Seite lädt bei neuem SW automatisch neu,
   aber nie während einer Eingabe.
 
 ## Konventionen

@@ -153,11 +153,57 @@ const bigText = page => page.locator('.big').first().textContent();
   await tab(A.page, 'wealth');
   await synced(A.page);
 
+  console.log('Auswertung: geplante Fixkosten, Aufklapplisten, Jahresübersicht');
+  {
+    const P = A.page, d = new Date();
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    await tab(P, 'enter');
+    await P.fill('input.amount', '40'); await P.fill('input[type=date]', d.toISOString().slice(0, 10)); await P.click('button.primary');
+    if (d.getDate() < last) {
+      await tab(P, 'budget');
+      const incIn = P.locator('.inrow input[aria-label="Betrag in Euro"]').first();
+      await incIn.fill('3000'); await incIn.dispatchEvent('change');
+      await P.fill('input[aria-label="Bezeichnung"]', 'Strom');
+      await P.fill('input[aria-label="Betrag pro Buchung in Euro"]', '100');
+      await P.fill('input[aria-label="Erste Buchung am"]', d.toISOString().slice(0, 8) + String(last).padStart(2, '0'));
+      await P.click('button:has-text("Fixkosten hinzufügen")');
+      await tab(P, 'report');
+      const top = (await P.locator('.card').first().textContent()).replace(/\u00a0/g, ' ');
+      ok(top.includes('Inkl. noch geplanter Fixkosten') && top.includes('Geplante Fixkosten100,00 €'), 'Monatssumme inkl. geplanter Fixkosten: ' + top);
+    } else console.log('  (Monatsende: Test für geplante Fixkosten übersprungen)');
+    await tab(P, 'report');
+    const dd = P.locator('details.dd', { hasText: 'Lebensmittel' }).last();
+    await dd.locator('summary').click();
+    await dd.locator('button.entry.mini').first().waitFor({ timeout: 3000 }).catch(() => {});
+    ok(await dd.locator('button.entry.mini').count() >= 1, 'Kategorie aufklappbar mit einzelnen Ausgaben');
+    const payDd = P.locator('.card', { hasText: 'Nach Zahlungsmittel' }).locator('details.dd').first();
+    await payDd.locator('summary').click();
+    await payDd.locator('button.entry.mini').first().waitFor({ timeout: 3000 }).catch(() => {});
+    ok(await payDd.locator('button.entry.mini').count() >= 1, 'Zahlungsmittel aufklappbar');
+    ok(await P.locator('.card', { hasText: 'Budget' }).locator('details.dd').count() >= 3, 'Budgetzeilen aufklappbar');
+    await dd.locator('button.entry.mini').first().click();
+    ok(await P.locator('h2:has-text("Eintrag bearbeiten")').count() === 1, 'Antippen öffnet die Ausgabe zum Bearbeiten');
+    await P.click('button:has-text("Abbrechen")');
+    await tab(P, 'report');
+    await P.click('.seg button:has-text("Jahr")');
+    ok(await P.locator('button.mrow').count() === 12, 'Jahresübersicht mit 12 Monaten');
+    ok((await P.locator('.card').first().textContent()).includes('Jahr ' + d.getFullYear()), 'Jahreskennzahlen');
+    await P.locator('button.mrow').nth(d.getMonth()).click();
+    ok(await P.locator('.monthnav strong').first().textContent() === new Date(d.getFullYear(), d.getMonth(), 1).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }), 'Monat aus Jahresübersicht öffnet Monatsansicht');
+    await synced(P);
+  }
+
   if (C) {
     console.log('Alte Version auf Gerät C');
     await syncNow(C.page);
-    await C.page.waitForSelector('text=neuere Version', { timeout: 10000 });
-    ok(true, 'alte Version hört auf abzugleichen und bittet um Neuladen');
+    const ver = f => Number((fs.readFileSync(f, 'utf8').match(/APP_VERSION = (\d+)/) || [])[1]);
+    if (ver(OLD) < ver(path.join(APP, 'index.html'))) {
+      await C.page.waitForSelector('text=neuere Version', { timeout: 10000 });
+      ok(true, 'alte Version hört auf abzugleichen und bittet um Neuladen');
+    } else {
+      await synced(C.page);
+      ok(true, 'gleiches Datenformat: alte Version gleicht weiter ab');
+    }
     ok([...mock.rows.values()].every(r => !r.deleted), 'auf dem Server wurde nichts gelöscht');
     console.log('Gerät C lädt die neue Version');
     C.swap(null);
@@ -165,7 +211,7 @@ const bigText = page => page.locator('.big').first().textContent();
     await C.page.waitForSelector('nav:not([hidden])');
     await synced(C.page);
     await tab(C.page, 'enter');
-    ok(await C.page.locator('button.entry').count() === 1, 'alte Ausgabe noch da');
+    ok(await C.page.locator('button.entry', { hasText: '12,50' }).count() === 1, 'alte Ausgabe noch da');
     await tab(C.page, 'wealth');
     ok((await bigText(C.page)).includes('15.330,00'), 'Vermögen nach Update auf Gerät C');
     await syncNow(C.page); await synced(C.page);
@@ -179,6 +225,11 @@ const bigText = page => page.locator('.big').first().textContent();
       await login(D.page, false);
       await tab(D.page, 'wealth');
       await D.page.screenshot({ path: path.join(SHOTS, name + '.png'), fullPage: true });
+      await tab(D.page, 'report');
+      await D.page.locator('details.dd summary').first().click();
+      await D.page.screenshot({ path: path.join(SHOTS, name.replace('vermoegen', 'monat') + '.png'), fullPage: true });
+      await D.page.click('.seg button:has-text("Jahr")');
+      await D.page.screenshot({ path: path.join(SHOTS, name.replace('vermoegen', 'jahr') + '.png'), fullPage: true });
       const over = await D.page.evaluate(() => [...document.querySelectorAll('nav button')].filter(b => b.scrollWidth > b.clientWidth + 1).map(b => b.textContent));
       ok(!over.length, name + ': Navigation passt (' + (over.join(', ') || 'ok') + ')');
       const wide = await D.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
