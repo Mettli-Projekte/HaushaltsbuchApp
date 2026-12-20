@@ -145,12 +145,38 @@ svg.chart circle.c-bal{stroke:var(--green)}svg.chart circle.c-net{stroke:var(--t
 .cinfo{margin-top:8px;font-size:15px}
 .cinfo .line{padding:6px 0}
 .cinfo .line:first-of-type{border-top:1px solid var(--line)}
+details.dd{border-top:1px solid var(--line)}
+details.dd:first-of-type{border-top:0}
+details.dd>summary{display:block;position:relative;cursor:pointer;list-style:none;padding:10px 28px 10px 0;min-height:48px}
+details.dd>summary::-webkit-details-marker{display:none}
+details.dd>summary::after{content:'▾';position:absolute;right:4px;top:11px;color:var(--muted)}
+details.dd[open]>summary::after{content:'▴'}
+details.dd .brow{border-top:0;padding:0}
+.card.hl details.dd{border-top:1px solid var(--line);margin-top:10px}
+.sline{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.sline>span:first-child{overflow-wrap:anywhere}
+.sline>span:last-child{white-space:nowrap;text-align:right}
+.ddbody{margin:0 0 8px 6px;padding-left:10px;border-left:2px solid var(--line)}
+.ddbody>p{margin:4px 0 8px}
+button.entry.mini{min-height:52px;padding:8px 4px;font-size:15px}
+.ddbody>button.entry.mini:first-child{border-top:0}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:0;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-height:44px;background:none;color:var(--muted)}
+.seg button[aria-pressed=true]{background:var(--soft);color:var(--green);font-weight:700}
+button.mrow{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px 4px;background:none;min-height:64px}
+button.mrow.now{background:var(--soft)}
+.mrow .top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.mrow .top>span{white-space:nowrap}
+.mbar{display:block;height:6px;border-radius:3px;background:var(--track);margin-top:5px;overflow:hidden}
+.mbar>i{display:block;height:100%;border-radius:3px}
+.mbar.in>i{background:var(--green)}.mbar.out>i{background:var(--red)}
+.mrow small{display:block;color:var(--muted);font-size:13px;margin-top:4px}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:6}
 nav[hidden]{display:none}
 nav button{flex:1;border:0;border-radius:0;min-height:64px;background:none;color:var(--muted);font-size:13px;padding:0 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 nav button .ic{font-size:22px;line-height:1}
 nav button .sm{display:none}
-@media (max-width:420px){nav button .lg{display:none}nav button .sm{display:inline}}
+@media (max-width:420px){nav button{font-size:12px}nav button .lg{display:none}nav button .sm{display:inline}}
 nav button.active{color:var(--green);font-weight:700}
 #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--toast);color:var(--toastInk);padding:12px 16px;border-radius:10px;max-width:90%;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:30;text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
@@ -936,7 +962,7 @@ function loadChart() {
   return c;
 }
 const state = { tab: 'enter', month: ym(new Date()), editId: null, form: newForm(), focusId: null, unitPref: {},
-  fixForm: newFixForm(), fixEditId: null,
+  fixForm: newFixForm(), fixEditId: null, reportMode: 'month', year: new Date().getFullYear(), open: new Set(),
   svForm: newSvForm(), svEditId: null, svYear: new Date().getFullYear(), chart: loadChart() };
 
 function shiftMonth(delta) {
@@ -1078,8 +1104,9 @@ function fixedMonth(m) {
   const [y, mo] = m.split('-').map(Number);
   const first = m + '-01', last = m + '-' + pad(daysIn(y, mo));
   const items = new Map();
+  let planned = 0;   // noch nicht gebuchte künftige Termine
   const get = (id, name) => {
-    if (!items.has(id)) items.set(id, { name, paid: 0, open: 0, nPaid: 0, nOpen: 0, dates: [], openDates: [] });
+    if (!items.has(id)) items.set(id, { id, name, paid: 0, open: 0, nPaid: 0, nOpen: 0, dates: [], openDates: [] });
     return items.get(id);
   };
   // Gebuchtes: echte Einträge (auch nachträglich geänderte Beträge zählen so, wie sie gebucht sind)
@@ -1096,6 +1123,7 @@ function fixedMonth(m) {
       if (dt < first || dt <= today || f.done[dt]) return;
       const it = get(f.id, f.name);
       it.open += f.amount; it.nOpen++; it.openDates.push(dt);
+      planned += f.amount;
     });
   });
   const rows = [...items.values()].map(it => {
@@ -1106,7 +1134,7 @@ function fixedMonth(m) {
   }).sort((a, b) => a.firstDate.localeCompare(b.firstDate) || a.name.localeCompare(b.name));
   const paid = rows.reduce((s, r) => s + r.paid, 0);
   const total = rows.reduce((s, r) => s + r.total, 0);
-  return { rows, paid, total };
+  return { rows, paid, total, planned };
 }
 
 const shortDate = s => s.slice(8) + '.' + s.slice(5, 7) + '.';
@@ -1150,68 +1178,210 @@ function fixedReportCard(m) {
     list);
 }
 
+/* Aufklappbare Liste der einzelnen Ausgaben unter einer Zeile (wie bei den Fixkosten) */
+function entryMini(e) {
+  const s = db.settings;
+  const sub = [nameOf(s.paymentMethods, e.paymentId), fmtDate(e.date), e.fixedId ? 'Fixkosten' : '', e.note].filter(Boolean).join(' · ');
+  return h('button', { class: 'entry mini', onclick: () => { state.tab = 'enter'; state.month = e.date.slice(0, 7); editEntry(e.id); } },
+    h('span', { class: 'info' }, h('strong', null, nameOf(s.expenseCategories, e.categoryId)), h('small', null, sub)),
+    h('span', { class: 'amt' }, money(e.amount)));
+}
+
+function drop(key, summary, list, empty) {
+  const sorted = list.slice().sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0));
+  const body = h('div', { class: 'ddbody' });
+  const fill = () => { if (!body.childElementCount) body.append(...(sorted.length ? sorted.map(entryMini) : [h('p', { class: 'muted' }, empty || 'Keine Buchungen.')])); };
+  const el = h('details', { class: 'dd', ontoggle: e => { if (e.target.open) { state.open.add(key); fill(); } else state.open.delete(key); } },
+    h('summary', null, summary), body);
+  if (state.open.has(key)) { el.open = true; fill(); }
+  return el;
+}
+
+const sline = (name, value, extra) => h('div', { class: 'sline' }, h('span', null, name), h('span', null, h('strong', null, value), extra || null));
+const countText = n => n + (n === 1 ? ' Buchung' : ' Buchungen');
+
+function budgetDrop(key, label, spent, budget, list) {
+  const line = budgetLine(label, spent, budget);
+  return drop(key, line, list);
+}
+
+function payCard(ents, scope) {
+  const s = db.settings, by = {};
+  ents.forEach(e => { (by[e.paymentId] || (by[e.paymentId] = [])).push(e); });
+  const pays = s.paymentMethods.filter(p => by[p.id]);
+  return h('div', { class: 'card' },
+    h('h2', null, 'Nach Zahlungsmittel'),
+    pays.length
+      ? pays.map(p => drop(scope + 'pay-' + p.id, sline(p.name, money(sumAmt(by[p.id]))), by[p.id]))
+      : h('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Zeitraum.'));
+}
+
+function catCard(ents, scope, months) {
+  const s = db.settings, by = {}, spent = sumAmt(ents);
+  ents.forEach(e => { (by[e.categoryId] || (by[e.categoryId] = [])).push(e); });
+  const cats = s.expenseCategories.map(c => ({ c, list: by[c.id] || [], v: sumAmt(by[c.id] || []) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+  return h('div', { class: 'card' },
+    h('h2', null, 'Nach Kategorie'),
+    cats.length
+      ? cats.map(x => drop(scope + 'cat-' + x.c.id, [sline(x.c.name, money(x.v)),
+          h('div', { class: 'sub' }, Math.round(x.v / spent * 100) + ' % der Ausgaben' + (months ? ' · Ø ' + money(Math.round(x.v / months)) + ' pro Monat' : '') + ' · ' + countText(x.list.length))], x.list))
+      : h('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Zeitraum.'));
+}
+
+// Budget: incOf liefert die Einnahmen, gBudget/cBudget die Budgets für den Zeitraum
+function budgetCard(ents, scope, inc, gBudget, cBudget) {
+  const s = db.settings, bc = h('div', { class: 'card' }, h('h2', null, 'Budget'));
+  if (inc <= 0) {
+    bc.append(h('p', { class: 'muted' }, 'Trage unter „Budget“ deine Einnahmen ein. Dann siehst du hier, wie viel von deinem Budget schon verbraucht ist.'));
+    return bc;
+  }
+  GROUPS.forEach(g => {
+    const ids = new Set(s.expenseCategories.filter(c => c.group === g).map(c => c.id));
+    const list = ents.filter(e => ids.has(e.categoryId));
+    bc.append(budgetDrop(scope + 'grp-' + g, g + ' (' + fmtPct(db.budget.groupPercent[g]) + ' %)', sumAmt(list), gBudget(g), list));
+  });
+  const withB = s.expenseCategories.filter(c => cBudget(c) !== null);
+  if (withB.length) {
+    bc.append(h('h2', { class: 'subh' }, 'Kategorien mit eigenem Budget'));
+    withB.forEach(c => {
+      const list = ents.filter(e => e.categoryId === c.id);
+      bc.append(budgetDrop(scope + 'bcat-' + c.id, c.name, sumAmt(list), cBudget(c), list));
+    });
+  }
+  return bc;
+}
+
+function modeSwitch() {
+  const b = (mode, label) => h('button', { 'aria-pressed': state.reportMode === mode ? 'true' : 'false',
+    onclick: () => { state.reportMode = mode; if (mode === 'year') state.year = Number(state.month.slice(0, 4)); render(); } }, label);
+  return h('div', { class: 'seg' }, b('month', 'Monat'), b('year', 'Jahr'));
+}
+
+// Kennzahlen „inkl. geplanter Fixkosten“
+function plannedBlock(inc, spent, planned, title) {
+  const tot = spent + planned, saldo = inc - tot;
+  return [h('h2', { class: 'subh' }, title),
+    h('div', { class: 'kpis' },
+      kpi('Geplante Fixkosten', money(planned)),
+      kpi('Ausgaben gesamt', money(tot)),
+      kpi('Saldo', money(saldo), saldo < 0 ? 'neg' : 'pos'))];
+}
+
 function viewReport() {
+  if (state.reportMode === 'year') return viewYear();
   const m = state.month, s = db.settings;
   const ents = monthEntries(m);
   const spent = sumAmt(ents);
   const inc = incomeTotal(m);
   const saldo = inc - spent;
+  const fm = fixedMonth(m);
   const wrap = h('div');
 
-  wrap.append(h('div', { class: 'card' }, monthNav(),
+  wrap.append(h('div', { class: 'card' }, modeSwitch(), monthNav(),
     h('div', { class: 'kpis' },
       kpi('Einnahmen', money(inc)),
       kpi('Ausgaben', money(spent)),
-      kpi('Saldo', money(saldo), saldo < 0 ? 'neg' : 'pos'))));
-
-  const payTotals = {}, payCount = {}, catTotals = {};
-  ents.forEach(e => {
-    payTotals[e.paymentId] = (payTotals[e.paymentId] || 0) + e.amount;
-    payCount[e.paymentId] = (payCount[e.paymentId] || 0) + 1;
-    catTotals[e.categoryId] = (catTotals[e.categoryId] || 0) + e.amount;
-  });
+      kpi('Saldo', money(saldo), saldo < 0 ? 'neg' : 'pos')),
+    m >= ym(new Date()) ? plannedBlock(inc, spent, fm.planned, 'Inkl. noch geplanter Fixkosten') : null));
 
   s.paymentMethods.filter(p => p.name.toLowerCase().includes('kredit')).forEach(p => {
-    const n = payCount[p.id] || 0;
+    const list = ents.filter(e => e.paymentId === p.id);
     wrap.append(h('div', { class: 'card hl' },
       h('div', { class: 'sub' }, p.name + ' · ' + monthLabel(m)),
-      h('div', { class: 'big' }, money(payTotals[p.id] || 0)),
-      h('div', { class: 'sub' }, 'Zum Abgleich mit der Abrechnung · ' + n + (n === 1 ? ' Buchung' : ' Buchungen'))));
+      h('div', { class: 'big' }, money(sumAmt(list))),
+      h('div', { class: 'sub' }, 'Zum Abgleich mit der Abrechnung · ' + countText(list.length)),
+      list.length ? drop('m-cc-' + p.id, h('strong', null, 'Einzelne Buchungen (' + list.length + ')'), list) : null));
   });
 
   wrap.append(fixedReportCard(m));
+  wrap.append(payCard(ents, 'm-'));
+  wrap.append(budgetCard(ents, 'm-', inc, g => groupBudget(g, inc), c => catBudget(c, inc)));
+  wrap.append(catCard(ents, 'm-'));
+  return wrap;
+}
 
-  const pays = s.paymentMethods.filter(p => payTotals[p.id]);
+/* Jahresübersicht */
+function viewYear() {
+  const Y = state.year, cur = ym(new Date());
+  const months = Array.from({ length: 12 }, (_, i) => Y + '-' + pad(i + 1));
+  const ents = db.entries.filter(e => e.date.startsWith(Y + '-'));
+  const rows = months.map(m => {
+    const inc = incomeTotal(m), list = ents.filter(e => e.date.slice(0, 7) === m);
+    const fm = fixedMonth(m);
+    return { m, inc, exp: sumAmt(list), planned: m >= cur ? fm.planned : 0, fm };
+  });
+  const inc = rows.reduce((a, r) => a + r.inc, 0), spent = sumAmt(ents), planned = rows.reduce((a, r) => a + r.planned, 0);
+  const saldo = inc - spent;
+  const shiftYear = d => { state.year += d; render(); };
+  const wrap = h('div');
+
+  wrap.append(h('div', { class: 'card' }, modeSwitch(),
+    h('div', { class: 'monthnav' },
+      h('button', { 'aria-label': 'Vorheriges Jahr', onclick: () => shiftYear(-1) }, '‹'),
+      h('strong', null, 'Jahr ' + Y),
+      h('button', { 'aria-label': 'Nächstes Jahr', onclick: () => shiftYear(1) }, '›')),
+    h('div', { class: 'kpis' },
+      kpi('Einnahmen', money(inc)),
+      kpi('Ausgaben', money(spent)),
+      kpi('Saldo', money(saldo), saldo < 0 ? 'neg' : 'pos')),
+    planned > 0 ? plannedBlock(inc, spent, planned, 'Inkl. noch geplanter Fixkosten bis Jahresende') : null));
+
+  // Monate
+  const maxV = Math.max(1, ...rows.map(r => Math.max(r.inc, r.exp + r.planned)));
   wrap.append(h('div', { class: 'card' },
-    h('h2', null, 'Nach Zahlungsmittel'),
-    pays.length
-      ? pays.map(p => h('div', { class: 'line' }, h('span', null, p.name), h('strong', null, money(payTotals[p.id]))))
-      : h('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Monat.')));
+    h('h2', null, 'Monate'),
+    h('p', { class: 'sub' }, 'Antippen öffnet den Monat.'),
+    rows.map(r => {
+      const sal = r.inc - r.exp;
+      const bi = h('i'), be = h('i');
+      bi.style.width = (r.inc / maxV * 100) + '%';
+      be.style.width = (r.exp / maxV * 100) + '%';
+      return h('button', { class: 'mrow' + (r.m === cur ? ' now' : ''), onclick: () => { state.reportMode = 'month'; state.month = r.m; render(); window.scrollTo(0, 0); } },
+        h('span', { class: 'top' }, h('strong', null, monthLabel(r.m).split(' ')[0]),
+          h('span', { class: sal < 0 ? 'neg' : (r.inc || r.exp ? 'pos' : 'muted') }, r.inc || r.exp ? signed(sal) : '–')),
+        h('span', { class: 'mbar in', role: 'img', 'aria-label': 'Einnahmen ' + money(r.inc) }, bi),
+        h('span', { class: 'mbar out', role: 'img', 'aria-label': 'Ausgaben ' + money(r.exp) }, be),
+        h('small', null, 'Ein ' + money(r.inc) + ' · Aus ' + money(r.exp) + (r.planned ? ' · geplant ' + money(r.planned) : '')));
+    }),
+    h('div', { class: 'legend' }, h('span', null, h('i', { class: 'dot c-in' }), 'Einnahmen'), h('span', null, h('i', { class: 'dot c-out' }), 'Ausgaben'))));
 
-  const bc = h('div', { class: 'card' }, h('h2', null, 'Budget'));
-  if (inc <= 0) {
-    bc.append(h('p', { class: 'muted' }, 'Trage unter „Budget“ deine Einnahmen ein. Dann siehst du hier, wie viel von deinem Budget schon verbraucht ist.'));
-  } else {
-    GROUPS.forEach(g => {
-      const gs = s.expenseCategories.filter(c => c.group === g).reduce((a, c) => a + (catTotals[c.id] || 0), 0);
-      bc.append(budgetLine(g + ' (' + fmtPct(db.budget.groupPercent[g]) + ' %)', gs, groupBudget(g, inc)));
-    });
-    const withB = s.expenseCategories.filter(c => catBudget(c, inc) !== null);
-    if (withB.length) {
-      bc.append(h('h2', { class: 'subh' }, 'Kategorien mit eigenem Budget'));
-      withB.forEach(c => bc.append(budgetLine(c.name, catTotals[c.id] || 0, catBudget(c, inc))));
-    }
+  // Fixkosten im Jahr
+  const fx = new Map();
+  rows.forEach(r => r.fm.rows.forEach(it => {
+    const x = fx.get(it.id) || { name: it.name, paid: 0, total: 0, n: 0, nPaid: 0 };
+    x.paid += it.paid; x.total += it.total; x.n += it.nPaid + it.nOpen; x.nPaid += it.nPaid;
+    fx.set(it.id, x);
+  }));
+  const fxRows = [...fx.values()].sort((a, b) => b.total - a.total);
+  const fxPaid = fxRows.reduce((a, x) => a + x.paid, 0), fxTotal = fxRows.reduce((a, x) => a + x.total, 0);
+  const fxCard = h('div', { class: 'card' }, h('h2', null, 'Fixkosten im Jahr'));
+  if (!fxRows.length) fxCard.append(h('p', { class: 'muted' }, 'In diesem Jahr fallen keine Fixkosten an.'));
+  else {
+    const det = h('details', { class: 'fx', open: state.open.has('y-fx'), ontoggle: e => { if (e.target.open) state.open.add('y-fx'); else state.open.delete('y-fx'); } },
+      h('summary', null, 'Einzelne Posten (' + fxRows.length + ')'),
+      fxRows.map(x => h('div', { class: 'fxi' },
+        h('div', { class: 'top' }, h('strong', null, x.name), h('span', null, x.paid < x.total ? money(x.paid) + ' von ' + money(x.total) : money(x.total))),
+        bar(x.paid, x.total),
+        h('div', { class: 'sub' }, x.nPaid + ' von ' + countText(x.n) + ' bezahlt'))));
+    det.querySelectorAll('.bar').forEach(b => b.classList.add('thin', 'fill'));
+    const w = fxTotal > 0 ? fxPaid / fxTotal * 100 : 0;
+    fxCard.append(
+      h('div', { class: 'big' }, money(fxPaid)),
+      h('div', { class: 'sub' }, fxPaid < fxTotal ? 'von ' + money(fxTotal) + ' schon abgebucht · noch ' + money(fxTotal - fxPaid) + ' offen' : 'alle Fixkosten des Jahres sind abgebucht'),
+      h('div', { class: 'fxrow' }, h('div', { class: 'fxlab' }, h('span', null, 'Bereits abgebucht'), h('strong', null, money(fxPaid))),
+        h('div', { class: 'fxbar paid' }, h('i', { style: 'width:' + w + '%' }))),
+      h('div', { class: 'fxrow' }, h('div', { class: 'fxlab' }, h('span', null, 'Fixkosten im Jahr gesamt'), h('strong', null, money(fxTotal))),
+        h('div', { class: 'fxbar total' }, h('i', { style: 'width:100%' }))),
+      det);
   }
-  wrap.append(bc);
+  wrap.append(fxCard);
 
-  const cats = s.expenseCategories.map(c => ({ c, v: catTotals[c.id] || 0 })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
-  wrap.append(h('div', { class: 'card' },
-    h('h2', null, 'Nach Kategorie'),
-    cats.length
-      ? cats.map(x => h('div', { class: 'line' },
-          h('span', null, x.c.name),
-          h('span', null, h('strong', null, money(x.v)), h('span', { class: 'sub' }, ' · ' + Math.round(x.v / spent * 100) + ' %'))))
-      : h('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Monat.')));
+  wrap.append(payCard(ents, 'y-'));
+  const sumOver = f => rows.reduce((a, r) => a + f(r.inc), 0);
+  wrap.append(budgetCard(ents, 'y-', inc, g => sumOver(i => groupBudget(g, i)),
+    c => db.budget.categories[c.id] ? sumOver(i => catBudget(c, i)) : null));
+  const nMonths = Y < new Date().getFullYear() ? 12 : Y > new Date().getFullYear() ? 12 : new Date().getMonth() + 1;
+  wrap.append(catCard(ents, 'y-', nMonths));
   return wrap;
 }
 
