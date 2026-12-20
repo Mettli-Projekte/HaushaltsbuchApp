@@ -1,6 +1,6 @@
 // App-Dateien für den Offline-Betrieb zwischenspeichern.
 // Nur eigene Dateien – Anfragen an Supabase gehen immer direkt ins Netz.
-const CACHE = 'haushaltsbuch-v7';
+const CACHE = 'haushaltsbuch-v8';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

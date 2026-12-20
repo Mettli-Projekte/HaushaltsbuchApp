@@ -1175,7 +1175,8 @@ function fixedReportCard(m) {
       : 'alle Fixkosten dieses Monats sind abgebucht'),
     barRow('Bereits abgebucht', paid, total > 0 ? paid / total * 100 : 0, 'paid'),
     barRow('Fixkosten im Monat gesamt', total, 100, 'total'),
-    list);
+    list,
+    db.fixed.length && fixedAvg() !== total ? fixedCompare('Durchschnitt pro Monat (wie unter „Budget“)', fixedAvg()) : null);
 }
 
 /* Aufklappbare Liste der einzelnen Ausgaben unter einer Zeile (wie bei den Fixkosten) */
@@ -1400,6 +1401,14 @@ function rhythmText(f) {
 }
 
 const perMonth = f => f.amount * PER_MONTH[f.freq];
+const fixedAvg = () => Math.round(db.fixed.reduce((a, x) => a + perMonth(x), 0));
+// Warum „fällig im Monat“ und „Durchschnitt pro Monat“ abweichen können
+const FIXED_GAP = 'Der Durchschnitt verteilt jährliche, halb- und vierteljährliche Posten gleichmäßig auf alle Monate. Im einzelnen Monat zählt, was dort wirklich fällig ist – z. B. eine Jahresversicherung voll in ihrem Monat, wöchentliche Posten 4- oder 5-mal. Nachträglich geänderte oder gelöschte Buchungen zählen dort so, wie sie gebucht sind.';
+function fixedCompare(label, value) {
+  return h('details', { class: 'fx' },
+    h('summary', null, h('span', null, label + ': ', h('strong', null, money(value)))),
+    h('p', { class: 'sub' }, FIXED_GAP));
+}
 
 function fixFixForm() {
   const s = db.settings, f = state.fixForm;
@@ -1484,10 +1493,11 @@ async function deleteFixed() {
   render();
 }
 
-function fixedCard(upd, inc) {
+function fixedCard(upd, inc, m) {
   fixFixForm();
   const s = db.settings, f = state.fixForm, editing = !!state.fixEditId;
-  const total = Math.round(db.fixed.reduce((a, x) => a + perMonth(x), 0));
+  const total = fixedAvg();
+  const due = fixedMonth(m).total;
 
   const shareEl = h('div', { class: 'sub' });
   upd.push(() => {
@@ -1533,8 +1543,9 @@ function fixedCard(upd, inc) {
     h('h2', null, 'Fixkosten'),
     h('p', { class: 'sub' }, 'Einmal eintragen: Sie werden im gewählten Rhythmus automatisch als Ausgabe gebucht. Einzelne Buchungen kannst du unter „Eintragen“ anpassen.'),
     rows.length ? rows : h('p', { class: 'muted' }, 'Noch keine Fixkosten angelegt.'),
-    rows.length ? h('div', { class: 'total' }, 'Umgerechnet pro Monat: ', h('strong', null, money(total))) : null,
+    rows.length ? h('div', { class: 'total' }, 'Durchschnitt pro Monat: ', h('strong', null, money(total))) : null,
     rows.length ? shareEl : null,
+    rows.length && due !== total ? fixedCompare('Fällig in ' + monthLabel(m) + ' (wie in der Auswertung)', due) : null,
     form);
 }
 
@@ -1594,7 +1605,7 @@ function viewBudget() {
     h('div', { class: 'total' }, 'Summe: ', totalEl),
     h('p', { class: 'sub' }, 'Neue Monate übernehmen die Einnahmen des letzten Monats. Die Arten kannst du in den Einstellungen ergänzen.')));
 
-  wrap.append(fixedCard(upd, inc));
+  wrap.append(fixedCard(upd, inc, m));
 
   const sumEl = h('div', { class: 'sub' });
   const gcard = h('div', { class: 'card' },
