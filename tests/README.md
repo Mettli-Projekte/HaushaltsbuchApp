@@ -16,3 +16,10 @@ Sicherheitstests (manipulierter Server, eingeschleuste Skripte, Einbettung, Abme
 node tests/csp.js <Ordner mit gh-pages>        # Prüfsumme nach Skriptänderungen erneuern
 node tests/security.js <Ordner mit gh-pages>
 ```
+
+Gemeinsamer Haushalt (zwei Personen, zweites Gerät, Fremde) und Datenbank-Skript (echtes, temporäres PostgreSQL):
+
+```bash
+node tests/household.js <Ordner mit gh-pages> [Ordner für Screenshots]
+bash tests/sql.sh
+```

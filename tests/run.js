@@ -172,8 +172,25 @@ const bigText = page => page.locator('.big').first().textContent();
   await svBook(A.page, 'balance', '5.000', y + '-02-01');
   ok((await bigText(A.page)).includes('19.430,00'), 'Summe beider Konten 19.430,00 €');
   await tab(A.page, 'settings');
+  // Posten mit Buchungen: zwei Rückfragen, Abbrechen ändert nichts
+  const d = A.page.locator('.dlg'), accs = () => A.page.evaluate(() => { const s = JSON.parse(localStorage['hb.state']); return s.settings.savingsAccounts.length + '/' + s.savings.length; });
+  const before = await accs();
+  const del = async (name, answers) => {
+    await accCard.locator('button[aria-label="' + name + ' löschen"]').click();
+    for (const b of answers) { await d.waitFor(); await d.locator('button', { hasText: b }).last().click(); await A.page.waitForTimeout(80); }
+  };
   await accCard.locator('button[aria-label="Tagesgeld löschen"]').click();
-  ok(await A.page.locator('#toast', { hasText: 'wird verwendet' }).count() === 1, 'benutztes Konto lässt sich nicht löschen');
+  ok(/Buchung.*mitgelöscht/.test(await d.textContent()), 'Posten löschen: erste Rückfrage nennt die Buchungen');
+  await d.locator('button', { hasText: 'Weiter' }).click(); await A.page.waitForTimeout(80);
+  ok(/wirklich endgültig löschen/.test(await d.textContent()), 'zweite Rückfrage „wirklich endgültig löschen?“');
+  await d.locator('button', { hasText: 'Abbrechen' }).click(); await A.page.waitForTimeout(80);
+  ok(await accs() === before, 'Abbrechen bei der zweiten Rückfrage ändert nichts');
+  await accCard.locator('input').fill('Probe'); await accCard.locator('button:has-text("Hinzufügen")').click();
+  await tab(A.page, 'wealth');
+  await A.page.selectOption('#svform select[aria-label="Konto"]', { label: 'Probe' });
+  await svBook(A.page, 'balance', '77', y + '-02-01');
+  await tab(A.page, 'settings'); await del('Probe', ['Weiter', 'Endgültig löschen']);
+  ok(await accs() === before, 'Posten samt Buchung gelöscht, alles andere unverändert');
   await tab(A.page, 'wealth');
   await synced(A.page);
 

@@ -4,7 +4,7 @@
 Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Windows-PC.
 - Repo: Mettli-Projekte/HaushaltsbuchApp. Die App liegt im Zweig gh-pages
   (index.html, sw.js, manifest.webmanifest, icon.svg, icon-192.png, icon-512.png,
-  README.md, .nojekyll). main enthält nur die README und diese CLAUDE.md.
+  README.md, .nojekyll). main enthält README, CLAUDE.md, supabase/haushalt.sql und tests/.
 - Veröffentlicht über GitHub Pages aus gh-pages, Ordner /:
   https://mettli-projekte.github.io/HaushaltsbuchApp/
 - Fast alles steckt in index.html (HTML, CSS, JS in einer Datei, keine Bibliotheken,
@@ -28,6 +28,10 @@ Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Wind
   db.savings {id, accountId, type in/out/interest/balance, amount, date, note, created};
   "balance" setzt den Stand absolut (Startwert/Abgleich). Diagramme (eigenes SVG): Kontostand,
   Ein-/Auszahlungen, Haushalt; Zeitraum/Einteilung/Konto, Einstellung lokal in hb.chart.
+  Posten mit Buchungen sind löschbar, aber nur nach zwei Rückfragen (removeAccount).
+- Gemeinsamer Haushalt: Umschalter „Nur ich / Gemeinsam“ (Formularfeld scope), Auswertung über
+  src('own'|'shared'|'all'); „all“ = privat + eigener Anteil (Betrag schon umgerechnet, full = voller Betrag).
+  Jeder gemeinsame Eintrag speichert seine Aufteilung (split) und den Zahler (by). Abrechnung: hhNet/hhTransfers.
 - Einstellungen: Kategorien, Einnahmenarten, Zahlungsmittel, Standardwerte
   (settings.defaults: paymentId, categoryId, fixedFreq, fixedPaymentId,
   fixedCategoryId), Datensicherung (Datei/Kopieren, Import Datei/Text),
@@ -44,14 +48,21 @@ Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Wind
 - Verschlüsselung: PBKDF2-SHA256 600.000 Runden aus Verschlüsselungspasswort + Salz →
   AES-256-GCM (Payload, AAD = Zeilen-ID) + HMAC-SHA256 (Zeilen-ID = "r" + 32 Hex).
   Zeile "meta" enthält Salz, Runden, verschlüsselten Prüfwert.
-- Dokumente: settings, budget, inc_<YYYY-MM>, fix_<id>, e_<id>, sv_<id>.
+- Dokumente: settings, budget, inc_<YYYY-MM>, fix_<id>, e_<id>, sv_<id>, hh (Zugang zum Haushalt:
+  id, key, name, joined; nie exportieren).
+- Haushalt: Tabelle shared_items (household_id, id, payload …), Mitgliedschaft über RPCs hh_create/hh_invite/
+  hh_join/hh_leave/hh_remove (supabase/haushalt.sql, idempotent). Eigener Zufallsschlüssel, per HKDF abgeleitet;
+  steckt im Einladungscode (HB1.…), der Server sieht nur den Zutrittscode. Dokumente hset, mem_<uid>, e_, fix_, p_.
+  Lokal hb.hhstate, hb.hhbase, hb.hhsync. Inhalte anderer Mitglieder immer durch normalizeShared() prüfen.
+- syncLedger() gleicht beide Bereiche ab (PRIV, SHARED). Bei fix_-Dokumenten zählt done/applied nicht als eigene
+  Änderung und wird vereinigt. Gemeinsame Fixkosten werden erst nach dem ersten Abgleich der Sitzung gebucht.
 - Abgleich: holen ab lastPull minus 2 Minuten, lokal nicht hochgeladene Änderung
   gewinnt, sonst Server; hochladen per Upsert (merge-duplicates) in 200er-Blöcken.
   Erster Abgleich startet mit leerem lokalen Stand. Unterschiede in settings, die nur aus
   normalize() stammen, zählen nicht als lokale Änderung (sameAsBase).
-- APP_VERSION = 4; settings.minApp schützt vor Abgleich mit veralteter Version.
+- APP_VERSION = 5; settings.minApp schützt vor Abgleich mit veralteter Version.
 - Service Worker: network-first, nur eigene Dateien. Bei jedem Release CACHE in sw.js
-  hochzählen (aktuell haushaltsbuch-v10); Seite lädt bei neuem SW automatisch neu,
+  hochzählen (aktuell haushaltsbuch-v11); Seite lädt bei neuem SW automatisch neu,
   aber nie während einer Eingabe.
 
 ## Sicherheit

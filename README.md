@@ -22,6 +22,8 @@ Die App selbst liegt im Zweig `gh-pages` und wird von dort über GitHub Pages ve
 - **Vermögen:** beliebige Posten wie Tagesgeld, Notgroschen oder Depot mit Einzahlungen, Auszahlungen, Zinsen und Kontostand
   (als Startwert oder zum Abgleich mit dem Kontoauszug). Diagramme für Kontostand, Ein- und Auszahlungen
   und Haushalt, Zeitraum und Einteilung (Monate, Quartale, Jahre) frei wählbar.
+- **Gemeinsamer Haushalt (optional):** Ausgaben und Fixkosten mit anderen teilen, mit einstellbarer Aufteilung und
+  Abrechnung, wer wem wie viel schuldet. Private Einträge, Einnahmen und Vermögen sieht nur man selbst.
 - **Einstellungen:** Kategorien, Einnahmenarten, Zahlungsmittel, Konten, Standardwerte, Datensicherung.
 - Helles und dunkles Design, funktioniert offline.
 
@@ -49,6 +51,20 @@ Als App installieren:
   Teilen-Symbol → „Zum Home-Bildschirm“ → „Hinzufügen“, danach über das neue Symbol starten.
 - **Windows (Chrome oder Edge):** Installieren-Symbol in der Adressleiste, bzw. in Edge
   Menü … → „Apps“ → „Diese Website als App installieren“.
+
+## Gemeinsamer Haushalt einrichten
+
+1. Einmalig in Supabase unter **SQL Editor** den Inhalt von [`supabase/haushalt.sql`](supabase/haushalt.sql) einfügen und
+   ausführen. In der Ergebnistabelle muss überall „ok“ stehen.
+2. In Supabase unter **Authentication → Users → Add user** für jede weitere Person einen eigenen Login anlegen.
+3. In der App: Einstellungen → „Haushalt gründen“ → „Person einladen“ und den Code persönlich weitergeben
+   (gilt 24 Stunden, nur einmal; er enthält den Schlüssel zu den gemeinsamen Daten).
+4. Die andere Person meldet sich mit ihrem Login an, legt ihr eigenes Verschlüsselungspasswort fest und wählt
+   Einstellungen → „Einladung annehmen“.
+
+Danach gibt es beim Eintragen und bei Fixkosten die Auswahl „Nur ich / Gemeinsam“ und in der Auswertung
+„Meine / Gemeinsam / Alles“. Alle Mitglieder können gemeinsame Einträge ändern und löschen.
+Wer den Haushalt verlässt, bekommt keine neuen Daten mehr; was die Person vorher gesehen hat, kann sie behalten haben.
 
 ## Abgleich
 
@@ -84,5 +100,7 @@ Nur abmelden, wenn „Synchronisiert ✓“ angezeigt wird.
   Jedes Dokument wird mit AES-256-GCM verschlüsselt, der Schlüssel entsteht per PBKDF2 aus dem
   Verschlüsselungspasswort und verlässt das Gerät nie. Auch die Zeilen-IDs sind nur Prüfsummen.
 - Im Code stehen nur die öffentliche Projekt-Adresse und der Publishable Key von Supabase.
-- Zweige: `gh-pages` = App, `main` = README, Projektnotizen (`CLAUDE.md`) und Browsertests (`tests/`).
+- Gemeinsame Daten liegen in eigenen Tabellen und sind mit einem eigenen Zufallsschlüssel verschlüsselt, der nur im
+  Einladungscode steckt und nie unverschlüsselt an den Server geht.
+- Zweige: `gh-pages` = App, `main` = README, Projektnotizen (`CLAUDE.md`), Datenbank-Skript (`supabase/`) und Tests (`tests/`).
 - Bei jedem Release `CACHE` in `sw.js` hochzählen und die Prüfsumme erneuern: `node tests/csp.js <Ordner>`.
