@@ -23,7 +23,8 @@ Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Wind
   (YYYY-MM-DD), Monatsende-Kappung (31. → letzter Tag), done-Map je Termin, optional
   from (Rhythmusänderung gilt ab heute). Felder start/day/applied nur noch für alte
   Versionen mitgeführt. Gebuchte Termine: Eintrag-ID "fx-<fixId>-<YYYY-MM-DD>".
-- Vermögen (Tab): Konten in settings.savingsAccounts (Standard id "tagesgeld"), Buchungen
+- Vermögen (Tab): Posten in settings.savingsAccounts (Standard id "tagesgeld", optional
+  kind "depot" = Wert schwankt), direkt im Tab anlegen/bearbeiten; Buchungen
   db.savings {id, accountId, type in/out/interest/balance, amount, date, note, created};
   "balance" setzt den Stand absolut (Startwert/Abgleich). Diagramme (eigenes SVG): Kontostand,
   Ein-/Auszahlungen, Haushalt; Zeitraum/Einteilung/Konto, Einstellung lokal in hb.chart.
@@ -50,8 +51,16 @@ Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Wind
   normalize() stammen, zählen nicht als lokale Änderung (sameAsBase).
 - APP_VERSION = 4; settings.minApp schützt vor Abgleich mit veralteter Version.
 - Service Worker: network-first, nur eigene Dateien. Bei jedem Release CACHE in sw.js
-  hochzählen (aktuell haushaltsbuch-v9); Seite lädt bei neuem SW automatisch neu,
+  hochzählen (aktuell haushaltsbuch-v10); Seite lädt bei neuem SW automatisch neu,
   aber nie während einer Eingabe.
+
+## Sicherheit
+- Content-Security-Policy im Kopf von index.html mit Prüfsumme des Skripts: nach JEDER Änderung am
+  Skript `node tests/csp.js <gh-pages-Ordner>` ausführen, sonst startet die App nicht.
+- Dem Server nicht vertrauen: Löschungen gelten nur aus dem verschlüsselten Inhalt (kein v), nicht aus
+  der Spalte deleted; iter aus meta muss mindestens PBKDF2_ITER sein; ohne meta, aber mit Zeilen,
+  kein neues Passwort festlegen; nicht entschlüsselbare Zeilen ignorieren und melden.
+- App läuft nicht in fremden Frames. Abmelden nur für dieses Gerät (scope=local).
 
 ## Konventionen
 - Oberfläche auf Deutsch, Beträge intern in Cent (Integer), Euro-Format de-DE.

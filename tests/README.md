@@ -9,3 +9,10 @@ node tests/run.js <Ordner mit gh-pages> /tmp/old-index.html /tmp/shots
 ```
 
 Argumente: App-Ordner, optional die alte index.html (Versions- und Updatetest), optional ein Ordner für Screenshots (360 px hell/dunkel, 820 px).
+
+Sicherheitstests (manipulierter Server, eingeschleuste Skripte, Einbettung, Abmelden):
+
+```bash
+node tests/csp.js <Ordner mit gh-pages>        # Prüfsumme nach Skriptänderungen erneuern
+node tests/security.js <Ordner mit gh-pages>
+```

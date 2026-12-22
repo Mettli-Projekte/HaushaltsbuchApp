@@ -19,7 +19,7 @@ Die App selbst liegt im Zweig `gh-pages` und wird von dort über GitHub Pages ve
 - **Budget:** Einnahmen pro Monat (ein neuer Monat übernimmt den letzten), Aufteilung nach Gruppen
   (Fixkosten / Variabel / Sparen) in Prozent, eigene Budgets pro Kategorie.
 - **Fixkosten:** täglich bis jährlich; werden automatisch als Ausgabe gebucht.
-- **Vermögen:** Tagesgeld und weitere Konten mit Einzahlungen, Auszahlungen, Zinsen und Kontostand
+- **Vermögen:** beliebige Posten wie Tagesgeld, Notgroschen oder Depot mit Einzahlungen, Auszahlungen, Zinsen und Kontostand
   (als Startwert oder zum Abgleich mit dem Kontoauszug). Diagramme für Kontostand, Ein- und Auszahlungen
   und Haushalt, Zeitraum und Einteilung (Monate, Quartale, Jahre) frei wählbar.
 - **Einstellungen:** Kategorien, Einnahmenarten, Zahlungsmittel, Konten, Standardwerte, Datensicherung.
@@ -85,4 +85,4 @@ Nur abmelden, wenn „Synchronisiert ✓“ angezeigt wird.
   Verschlüsselungspasswort und verlässt das Gerät nie. Auch die Zeilen-IDs sind nur Prüfsummen.
 - Im Code stehen nur die öffentliche Projekt-Adresse und der Publishable Key von Supabase.
 - Zweige: `gh-pages` = App, `main` = README, Projektnotizen (`CLAUDE.md`) und Browsertests (`tests/`).
-- Bei jedem Release `CACHE` in `sw.js` hochzählen.
+- Bei jedem Release `CACHE` in `sw.js` hochzählen und die Prüfsumme erneuern: `node tests/csp.js <Ordner>`.
