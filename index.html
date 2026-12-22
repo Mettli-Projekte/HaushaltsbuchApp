@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- Nur das eigene Skript (Prüfsumme) und nur Verbindungen zu Supabase. Nach Änderungen am Skript: node tests/csp.js -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yHePHClBJJtVYxdvDAqAbmWAQb/uG+utl45Mr+Y2iNw='; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src https://ondctebdgckyhrvwwaxa.supabase.co; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-mXjmX6n4O9h1S4yRx/VLgle2/89XYh+eXjJkKY7WZ5I='; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src https://ondctebdgckyhrvwwaxa.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f6f5c">
@@ -163,8 +163,9 @@ details.dd .brow{border-top:0;padding:0}
 .ddbody>p{margin:4px 0 8px}
 button.entry.mini{min-height:52px;padding:8px 4px;font-size:15px}
 .ddbody>button.entry.mini:first-child{border-top:0}
-.seg{display:grid;grid-template-columns:1fr 1fr;gap:0;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.seg button{border:0;border-radius:0;min-height:44px;background:none;color:var(--muted)}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{padding:0 4px;border:0;border-radius:0;min-height:44px;background:none;color:var(--muted)}
+.seg3 button{padding:0;font-size:.9rem}
 .seg button[aria-pressed=true]{background:var(--soft);color:var(--green);font-weight:700}
 button.mrow{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px 4px;background:none;min-height:64px}
 button.mrow.now{background:var(--soft)}
@@ -211,11 +212,12 @@ nav button.active{color:var(--green);font-weight:700}
 const KEY = 'haushaltsbuch.v1';
 const GROUPS = ['Fixkosten', 'Variabel', 'Sparen'];
 const DEFAULT_PCT = { Fixkosten: 50, Variabel: 30, Sparen: 20 };
-const APP_VERSION = 4;   // Datenformat dieser Version; ältere Versionen gleichen dann nicht mehr ab
+const APP_VERSION = 5;   // Datenformat dieser Version; ältere Versionen gleichen dann nicht mehr ab
 const FREQS = { daily: 'täglich', weekly: 'wöchentlich', monthly: 'monatlich', quarterly: 'vierteljährlich', halfyear: 'halbjährlich', yearly: 'jährlich' };
 const FREQ_MONTHS = { monthly: 1, quarterly: 3, halfyear: 6, yearly: 12 };
 const PER_MONTH = { daily: 365 / 12, weekly: 52 / 12, monthly: 1, quarterly: 1 / 3, halfyear: 1 / 6, yearly: 1 / 12 };
 const ID_OK = /^[A-Za-z0-9_\-.~:@+]{1,120}$/;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const isDate = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x);
 const SV_TYPES = { in: 'Einzahlung', out: 'Auszahlung', interest: 'Zinsen', balance: 'Kontostand' };
 const SV_SIGN = { in: 1, out: -1, interest: 1, balance: 0 };
@@ -223,11 +225,15 @@ const eur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const clone = x => JSON.parse(JSON.stringify(x));
 
+// Zugang zum gemeinsamen Haushalt: Kennung, Schlüssel, eigener Name, Zeitpunkt des Beitritts
+const validHH = x => !!x && typeof x === 'object' && UUID.test(x.id) && typeof x.key === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(x.key) &&
+  typeof x.name === 'string' && Number.isFinite(x.joined);
+
 function defaults() {
   const ex = (name, group) => ({ id: uid(), name, group });
   const nm = name => ({ id: uid(), name });
   return {
-    version: 4,
+    version: 5,
     settings: {
       expenseCategories: [
         ex('Lebensmittel', 'Variabel'), ex('Restaurant & Café', 'Variabel'),
@@ -258,9 +264,29 @@ function valid(d) {
     incomeOk && (d.fixed === undefined || Array.isArray(d.fixed)) && (d.savings === undefined || Array.isArray(d.savings)));
 }
 
+function normFixed(f) {
+  // ältere Fixkosten (nur monatlich: Startmonat + Tag) werden umgestellt
+  const legacyDay = Math.min(28, Math.max(1, parseInt(f.day, 10) || 1));
+  const anchor = isDate(f.anchor) ? f.anchor : f.start + '-' + String(legacyDay).padStart(2, '0');
+  const applied = (f.applied && typeof f.applied === 'object' && !Array.isArray(f.applied)) ? { ...f.applied } : {};
+  let done = (f.done && typeof f.done === 'object' && !Array.isArray(f.done)) ? { ...f.done } : null;
+  if (!done) {
+    done = {};
+    Object.keys(applied).forEach(m => { if (/^\d{4}-\d{2}$/.test(m) && applied[m]) done[m + '-' + anchor.slice(8)] = true; });
+  }
+  Object.keys(done).forEach(k => { if (!isDate(k) || !done[k]) delete done[k]; });
+  const x = { id: ID_OK.test(f.id) ? f.id : uid(), name: f.name, amount: f.amount, categoryId: f.categoryId, paymentId: f.paymentId,
+    freq: FREQS[f.freq] ? f.freq : 'monthly', anchor, done,
+    start: anchor.slice(0, 7), day: Math.min(28, parseInt(anchor.slice(8), 10)), applied };   // start/day/applied: für ältere Versionen
+  if (isDate(f.from)) x.from = f.from;
+  return x;
+}
+
 // Ergänzt fehlende Teile, räumt Ungültiges weg
 function normalize(d) {
-  d.version = 4;
+  delete d.haushalt;                       // steht nur in Sicherungsdateien
+  if (!validHH(d.hh)) delete d.hh;
+  d.version = 5;
   d.settings.expenseCategories.forEach(c => { if (!GROUPS.includes(c.group)) c.group = 'Variabel'; });
   d.entries = d.entries.filter(validEntry).map(e => {
     const x = { id: ID_OK.test(e.id) ? e.id : uid(), amount: e.amount, categoryId: String(e.categoryId || ''),
@@ -278,23 +304,7 @@ function normalize(d) {
     .filter(f => f && typeof f.id === 'string' && typeof f.name === 'string' && Number.isFinite(f.amount) && f.amount > 0 &&
       typeof f.categoryId === 'string' && typeof f.paymentId === 'string' &&
       (isDate(f.anchor) || (typeof f.start === 'string' && /^\d{4}-\d{2}$/.test(f.start))))
-    .map(f => {
-      // ältere Fixkosten (nur monatlich: Startmonat + Tag) werden umgestellt
-      const legacyDay = Math.min(28, Math.max(1, parseInt(f.day, 10) || 1));
-      const anchor = isDate(f.anchor) ? f.anchor : f.start + '-' + String(legacyDay).padStart(2, '0');
-      const applied = (f.applied && typeof f.applied === 'object' && !Array.isArray(f.applied)) ? { ...f.applied } : {};
-      let done = (f.done && typeof f.done === 'object' && !Array.isArray(f.done)) ? { ...f.done } : null;
-      if (!done) {
-        done = {};
-        Object.keys(applied).forEach(m => { if (/^\d{4}-\d{2}$/.test(m) && applied[m]) done[m + '-' + anchor.slice(8)] = true; });
-      }
-      Object.keys(done).forEach(k => { if (!isDate(k) || !done[k]) delete done[k]; });
-      const x = { id: ID_OK.test(f.id) ? f.id : uid(), name: f.name, amount: f.amount, categoryId: f.categoryId, paymentId: f.paymentId,
-        freq: FREQS[f.freq] ? f.freq : 'monthly', anchor, done,
-        start: anchor.slice(0, 7), day: Math.min(28, parseInt(anchor.slice(8), 10)), applied };   // start/day/applied: für ältere Versionen
-      if (isDate(f.from)) x.from = f.from;
-      return x;
-    });
+    .map(normFixed);
   // Vermögen: Konten (Tagesgeld & Co.) und Buchungen darauf
   if (!isList(d.settings.savingsAccounts)) d.settings.savingsAccounts = [{ id: 'tagesgeld', name: 'Tagesgeld' }];
   const accs = d.settings.savingsAccounts;
@@ -340,7 +350,7 @@ function normalize(d) {
 }
 
 /* Aufteilung in Dokumente der Datenbank:
-   settings · budget · inc_<Monat> · fix_<id> · e_<id> (je eins pro Ausgabe) · sv_<id> (je eins pro Vermögensbuchung) */
+   settings · budget · inc_<Monat> · fix_<id> · e_<id> (je eins pro Ausgabe) · sv_<id> (je eins pro Vermögensbuchung) · hh (Zugang zum Haushalt) */
 function toDocs(d) {
   const o = {
     settings: { expenseCategories: d.settings.expenseCategories, incomeCategories: d.settings.incomeCategories, paymentMethods: d.settings.paymentMethods,
@@ -355,6 +365,7 @@ function toDocs(d) {
   });
   d.fixed.forEach(f => { o['fix_' + f.id] = f; });
   d.savings.forEach(t => { o['sv_' + t.id] = t; });
+  if (d.hh) o.hh = d.hh;
   return o;
 }
 
@@ -367,6 +378,7 @@ function fromDocs(map) {
       defaults: s.defaults && typeof s.defaults === 'object' ? clone(s.defaults) : {} },
     entries: [], income: [], incomeInit: {}, fixed: [], savings: [], budget: map.budget ? clone(map.budget) : {}
   };
+  if (map.hh) d.hh = clone(map.hh);
   Object.keys(map).sort().forEach(id => {
     const v = map[id];
     if (!v || typeof v !== 'object') return;
@@ -427,7 +439,7 @@ const LS = {
 
 function saveLocal() {
   const ok = LS.set('state', db) && LS.set('base', base) && LS.set('sync', syncMeta);
-  if (!ok) toast('Lokales Speichern fehlgeschlagen – bitte Daten exportieren');
+  if (!ok || !saveShared()) toast('Lokales Speichern fehlgeschlagen – bitte Daten exportieren');
 }
 
 function persist() {
@@ -438,18 +450,14 @@ function persist() {
 
 function wipeLocal() {
   ['state', 'base', 'sync', 'owner'].forEach(k => LS.del(k));
+  clearShared(); hhGone = false;
   base = {}; syncMeta = { lastPull: 0, initial: false }; unreadable.clear();
   loaded = false; confirmed = false; ridCache.clear();
   db = normalize(defaults());
 }
 
-function pendingCount() {
-  const docs = toDocs(db);
-  let n = 0;
-  Object.keys(docs).forEach(id => { if (base[id] !== stable(docs[id])) n++; });
-  Object.keys(base).forEach(id => { if (!(id in docs)) n++; });
-  return n;
-}
+const countPending = (docs, bs) => Object.keys(docs).filter(id => bs[id] !== stable(docs[id])).length + Object.keys(bs).filter(id => !(id in docs)).length;
+const pendingCount = () => countPending(toDocs(db), base) + (db.hh && !hhGone ? countPending(toDocsH(hh), hhBase) : 0);
 
 /* --- Anmeldung (Supabase Auth, ohne Zusatzbibliothek) --- */
 async function authReq(path, body, bearer) {
@@ -501,17 +509,17 @@ function sessionExpired() {
   render();
 }
 
-async function rest(method, query, body, prefer) {
+async function rest(method, query, body, prefer, path = 'items') {
   for (let attempt = 0; ; attempt++) {
     const t = await accessToken(attempt > 0);
     const headers = { apikey: SB_KEY, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' };
     if (prefer) headers.Prefer = prefer;
-    const r = await fetch(SB_URL + '/rest/v1/items' + query, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetch(SB_URL + '/rest/v1/' + path + query, { method, headers, body: body ? JSON.stringify(body) : undefined });
     if (r.status === 401 && attempt === 0) continue;
     if (!r.ok) {
       const j = await r.json().catch(() => ({}));
       const e = new Error(j.message || ('HTTP ' + r.status));
-      e.status = r.status;
+      e.status = r.status; e.code = j.code;
       throw e;
     }
     if (r.status === 204) return null;
@@ -528,6 +536,10 @@ const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 async function deriveKeys(pass, saltB64, iter) {
   const raw = await crypto.subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveBits']);
   const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64(saltB64), iterations: iter }, raw, 512));
+  return splitKeys(bits);
+}
+
+async function splitKeys(bits) {
   const aes = await crypto.subtle.importKey('raw', bits.slice(0, 32), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
   const mac = await crypto.subtle.importKey('raw', bits.slice(32), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   bits.fill(0);
@@ -548,11 +560,11 @@ async function unseal(s, rid, k = keys) {
   return JSON.parse(td.decode(pt));
 }
 
-async function rowId(docId) {
-  if (ridCache.has(docId)) return ridCache.get(docId);
-  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', keys.mac, te.encode(docId)));
+async function rowId(docId, k = keys, cache = ridCache) {
+  if (cache.has(docId)) return cache.get(docId);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, te.encode(docId)));
   const rid = 'r' + Array.from(sig.slice(0, 16), x => x.toString(16).padStart(2, '0')).join('');
-  ridCache.set(docId, rid);
+  cache.set(docId, rid);
   return rid;
 }
 
@@ -649,87 +661,344 @@ function sameAsBase(docId, ls, bs) {
   try { return stable(toDocs(fromDocs({ settings: JSON.parse(bs) })).settings) === ls; } catch (e) { return false; }
 }
 
+// Fixkosten: das automatische Häkchen „gebucht“ ist keine eigene Änderung. Es darf weder einen neuen Betrag
+// von einem anderen Gerät überschreiben noch gelöschte Fixkosten zurückholen; die Häkchen werden vereinigt.
+const isFix = id => id.startsWith('fix_');
+const noMarks = str => { const { done, applied, ...rest } = JSON.parse(str); return stable(rest); };
+const onlyMarks = (docId, ls, bs) => isFix(docId) && ls !== null && bs !== null && noMarks(ls) === noMarks(bs);
+function joinMarks(x, y) {
+  const o = { ...x };
+  ['done', 'applied'].forEach(k => { if (isObj(x[k]) || isObj(y[k])) o[k] = { ...(isObj(y[k]) ? y[k] : {}), ...(isObj(x[k]) ? x[k] : {}) }; });
+  return o;
+}
+
+/* Zwei Bereiche werden auf dieselbe Weise abgeglichen: der private (PRIV) und der gemeinsame (SHARED). */
+const PRIV = {
+  path: 'items', filter: () => '&id=neq.meta', conflict: 'user_id,id', owner: () => ({ user_id: session.user.id }),
+  keys: () => keys, rids: ridCache, base: () => base, meta: () => syncMeta, docs: () => toDocs(db), settings: 'settings',
+  same: sameAsBase, alive: () => true, saveBase: () => LS.set('base', base),
+  merged(local, changed, first) {
+    if (first && !local.settings) {           // allererster Start: Grundeinstellungen anlegen
+      const d = toDocs(normalize(defaults()));
+      local.settings = d.settings; local.budget = local.budget || d.budget;
+      changed = true;
+    }
+    if (changed) db = fromDocs(local);
+    confirmed = true;
+    const wasLoaded = loaded;
+    loaded = true;
+    checkShared();
+    saveLocal();
+    if (first && !state.editId) { state.form = newForm(); state.fixForm = newFixForm(); state.svForm = newSvForm(); }   // Standardwerte vom Server übernehmen
+    if (changed || !wasLoaded || first) requestRender();
+    if (first) applyFixed();
+  }
+};
+
 async function doSync() {
+  await syncLedger(PRIV);
+  if (phase === 'ready' && !outdated) await syncShared();
+}
+
+async function syncLedger(L) {
   // 1. Neues vom Server holen (mit 2 Minuten Überlappung, doppelt Geholtes schadet nicht)
-  const since = new Date(Math.max(0, (syncMeta.lastPull || 0) - 120000)).toISOString();
+  const alive = () => phase === 'ready' && L.alive();
+  const k = L.keys();
+  const since = new Date(Math.max(0, (L.meta().lastPull || 0) - 120000)).toISOString();
   const rows = [];
   for (let offset = 0; ; offset += 500) {
-    const page = await rest('GET', '?select=id,payload,deleted,updated_at&id=neq.meta&updated_at=gt.' + encodeURIComponent(since) +
-      '&order=updated_at.asc,id.asc&limit=500&offset=' + offset);
+    const page = await rest('GET', '?select=id,payload,deleted,updated_at' + L.filter() + '&updated_at=gt.' + encodeURIComponent(since) +
+      '&order=updated_at.asc,id.asc&limit=500&offset=' + offset, null, null, L.path);
     rows.push(...(page || []));
     if (!page || page.length < 500) break;
   }
-  let maxTs = syncMeta.lastPull || 0;
+  let maxTs = L.meta().lastPull || 0;
   const remote = [];
   for (const r of rows) {
     maxTs = Math.max(maxTs, tsMs(r.updated_at));
     try {
-      const p = await unseal(r.payload, r.id);
+      const p = await unseal(r.payload, r.id, k);
       // Ob gelöscht wurde, sagt der verschlüsselte Inhalt (ohne v) – das Kennzeichen r.deleted könnte der Server fälschen
       if (p && typeof p.d === 'string') remote.push({ docId: p.d, data: p.v === undefined ? null : p.v });
       unreadable.delete(r.id);
     } catch (e) { unreadable.add(r.id); }   // anderer Schlüssel, beschädigt oder manipuliert: ignorieren und melden
   }
+  if (!alive()) return;
 
   // Daten von einer neueren App-Version: nichts überschreiben, sondern zum Neuladen auffordern
-  const rset = remote.find(r => r.docId === 'settings' && r.data);
+  const rset = remote.find(r => r.docId === L.settings && r.data);
   if (rset && Number(rset.data.minApp) > APP_VERSION) { outdated = true; return; }
 
   // 2. Zusammenführen (ohne Pause, damit keine Eingabe dazwischenkommt)
-  if (phase !== 'ready') return;
-  const first = !syncMeta.initial;
-  const local = first ? {} : toDocs(db);   // erster Abgleich: nur Server-Stand zählt
+  const first = !L.meta().initial, bases = L.base();
+  const local = first ? {} : L.docs();       // erster Abgleich: nur Server-Stand zählt
   let changed = false;
   for (const { docId, data } of remote) {
     const rs = data === null ? null : stable(data);
     const ls = docId in local ? stable(local[docId]) : null;
-    const bs = docId in base ? base[docId] : null;
-    if (!sameAsBase(docId, ls, bs)) {      // hier noch nicht hochgeladene Änderung: die gewinnt
-      if (ls === rs) { if (rs === null) delete base[docId]; else base[docId] = rs; }
+    const bs = docId in bases ? bases[docId] : null;
+    // hier noch nicht hochgeladene Änderung: die gewinnt. Ausnahme: automatisch gebuchte Fixkosten,
+    // die ein anderes Gerät schon gebucht (und vielleicht angepasst oder gelöscht) hat
+    if (!L.same(docId, ls, bs) && !onlyMarks(docId, ls, bs) && !(bs === null && docId.startsWith('e_fx-'))) {
+      if (ls === rs) { if (rs === null) delete bases[docId]; else bases[docId] = rs; }
+      else if (isFix(docId) && ls !== null && isObj(data)) { local[docId] = joinMarks(local[docId], data); changed = true; }
       continue;
     }
     if (rs === null) {
       if (docId in local) { delete local[docId]; changed = true; }
-      delete base[docId];
+      delete bases[docId];
     } else {
-      if (ls !== rs) { local[docId] = data; changed = true; }
-      base[docId] = rs;
+      if (ls !== rs) { local[docId] = isFix(docId) && ls !== null && isObj(data) ? joinMarks(data, local[docId]) : data; changed = true; }
+      bases[docId] = rs;
     }
   }
-  if (first && !local.settings) {           // allererster Start: Grundeinstellungen anlegen
-    const d = toDocs(normalize(defaults()));
-    local.settings = d.settings; local.budget = local.budget || d.budget;
-    changed = true;
-  }
-  if (changed) db = fromDocs(local);
-  syncMeta.lastPull = maxTs;
-  syncMeta.initial = true;
-  confirmed = true;
-  const wasLoaded = loaded;
-  loaded = true;
-  saveLocal();
-  if (first && !state.editId) { state.form = newForm(); state.fixForm = newFixForm(); state.svForm = newSvForm(); }   // Standardwerte vom Server übernehmen
-  if (changed || !wasLoaded || first) requestRender();
-  if (first) applyFixed();
+  L.meta().lastPull = maxTs;
+  L.meta().initial = true;
+  L.merged(local, changed, first);
 
   // 3. Eigene Änderungen verschlüsselt hochladen
-  const docs = toDocs(db);
+  const docs = L.docs();
   const ups = [];
-  Object.keys(docs).forEach(id => { const s = stable(docs[id]); if (base[id] !== s) ups.push({ docId: id, data: docs[id], s }); });
-  Object.keys(base).forEach(id => { if (!(id in docs)) ups.push({ docId: id, data: null, s: null }); });
+  Object.keys(docs).forEach(id => { const s = stable(docs[id]); if (L.base()[id] !== s) ups.push({ docId: id, data: docs[id], s }); });
+  Object.keys(L.base()).forEach(id => { if (!(id in docs)) ups.push({ docId: id, data: null, s: null }); });
   for (let i = 0; i < ups.length; i += 200) {
     const chunk = ups.slice(i, i + 200);
     const body = await Promise.all(chunk.map(async u => {
-      const rid = await rowId(u.docId);
-      return { user_id: session.user.id, id: rid, deleted: u.data === null,
-        payload: await seal(u.data === null ? { d: u.docId } : { d: u.docId, v: u.data }, rid) };
+      const rid = await rowId(u.docId, k, L.rids);
+      return { ...L.owner(), id: rid, deleted: u.data === null,
+        payload: await seal(u.data === null ? { d: u.docId } : { d: u.docId, v: u.data }, rid, k) };
     }));
-    await rest('POST', '?on_conflict=user_id,id', body, 'resolution=merge-duplicates,return=minimal');
-    if (phase !== 'ready') return;
-    chunk.forEach(u => { if (u.s === null) delete base[u.docId]; else base[u.docId] = u.s; });
-    LS.set('base', base);
+    if (!alive()) return;
+    await rest('POST', '?on_conflict=' + L.conflict, body, 'resolution=merge-duplicates,return=minimal', L.path);
+    if (!alive()) return;
+    chunk.forEach(u => { if (u.s === null) delete L.base()[u.docId]; else L.base()[u.docId] = u.s; });
+    L.saveBase();
     updateSync();
   }
+}
+
+/* ---------- Gemeinsamer Haushalt: Daten, Schlüssel, Abgleich ----------
+   Eigener Bereich (Tabelle shared_items) mit eigenem Zufallsschlüssel. Der Schlüssel steht verschlüsselt im
+   privaten Dokument „hh“ jedes Mitglieds und wird nur über den Einladungscode weitergegeben, nie über den Server.
+   Dokumente: hset (Kategorien, Aufteilung) · mem_<Person> · e_<id> · fix_<id> · p_<id> (Ausgleichszahlung)
+   Inhalte anderer Mitglieder werden wie fremde Eingaben behandelt und streng geprüft. */
+const emptyShared = () => ({ set: null, members: {}, entries: [], fixed: [], pays: [] });
+let hh = emptyShared(), hhBase = {}, hhMeta = { id: '', owner: '', lastPull: 0, initial: false };
+let hhKeys = null, hhKeysFor = '', hhGone = false;
+let hhFresh = false;                       // in dieser Sitzung schon abgeglichen? Erst dann werden gemeinsame Fixkosten gebucht
+const hhRids = new Map();
+
+const goodId = x => typeof x === 'string' && ID_OK.test(x) && !x.startsWith('__');
+const isUid = x => typeof x === 'string' && UUID.test(x);
+const realDate = x => isDate(x) && x >= '2000' && !Number.isNaN(Date.parse(x + 'T00:00:00Z')) && new Date(x + 'T00:00:00Z').toISOString().slice(0, 10) === x;
+const goodAmount = x => Number.isSafeInteger(x) && x > 0 && x < 1e11;
+const text = (x, n) => typeof x === 'string' ? x.slice(0, n) : '';
+const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+
+function normSplit(x) {
+  const o = {};
+  if (isObj(x)) Object.keys(x).filter(isUid).sort().forEach(u => { if (Number.isFinite(x[u]) && x[u] > 0 && x[u] <= 1000) o[u] = x[u]; });
+  return o;
+}
+
+function normalizeShared(d) {
+  const x = isObj(d) ? d : {}, out = emptyShared(), arr = a => Array.isArray(a) ? a.filter(isObj) : [];
+  if (isObj(x.set)) {
+    out.set = { split: normSplit(x.set.split), categories: arr(x.set.categories).filter(c => goodId(c.id) && text(c.name, 40).trim())
+      .map(c => ({ id: c.id, name: text(c.name, 40), group: GROUPS.includes(c.group) ? c.group : 'Variabel' })) };
+  }
+  if (isObj(x.members)) Object.keys(x.members).filter(isUid).forEach(u => {
+    const m = x.members[u];
+    if (!isObj(m)) return;
+    out.members[u] = { name: text(m.name, 40).trim() || 'Ohne Namen' };
+    if (Number.isFinite(m.left)) out.members[u].left = m.left;
+  });
+  out.entries = arr(x.entries).filter(e => goodId(e.id) && goodAmount(e.amount) && realDate(e.date) && isUid(e.by)).map(e => {
+    const n = { id: e.id, amount: e.amount, categoryId: text(e.categoryId, 120), paymentId: text(e.paymentId, 120), date: e.date,
+      note: text(e.note, 120), by: e.by, split: normSplit(e.split) };
+    if (!Object.keys(n.split).length) n.split = { [e.by]: 1 };
+    if (Number.isFinite(e.created)) n.created = e.created;
+    if (goodId(e.fixedId)) n.fixedId = e.fixedId;
+    return n;
+  });
+  out.fixed = arr(x.fixed).filter(f => goodId(f.id) && text(f.name, 60).trim() && goodAmount(f.amount) && realDate(f.anchor) && isUid(f.by) &&
+    typeof f.categoryId === 'string').map(f => {
+    const n = normFixed({ ...f, name: text(f.name, 60), categoryId: text(f.categoryId, 120), paymentId: text(f.paymentId, 120) });
+    delete n.applied; delete n.start; delete n.day;
+    n.by = f.by;
+    return n;
+  });
+  out.pays = arr(x.pays).filter(p => goodId(p.id) && goodAmount(p.amount) && realDate(p.date) && isUid(p.from) && isUid(p.to) && p.from !== p.to)
+    .map(p => ({ id: p.id, from: p.from, to: p.to, amount: p.amount, date: p.date, created: Number.isFinite(p.created) ? p.created : 0 }));
+  return out;
+}
+
+function toDocsH(d) {
+  const o = {};
+  if (d.set) o.hset = { categories: d.set.categories, split: d.set.split, minApp: APP_VERSION };
+  Object.keys(d.members).forEach(u => { o['mem_' + u] = d.members[u]; });
+  d.entries.forEach(e => { o['e_' + e.id] = e; });
+  d.fixed.forEach(f => { o['fix_' + f.id] = f; });
+  d.pays.forEach(p => { o['p_' + p.id] = p; });
+  return o;
+}
+function fromDocsH(map) {
+  const d = emptyShared();
+  d.set = map.hset || null;
+  Object.keys(map).sort().forEach(id => {
+    const v = map[id];
+    if (!isObj(v)) return;
+    if (id.startsWith('mem_')) { if (isUid(id.slice(4))) d.members[id.slice(4)] = clone(v); }
+    else if (id.startsWith('e_')) d.entries.push({ ...clone(v), id: id.slice(2) });
+    else if (id.startsWith('fix_')) d.fixed.push({ ...clone(v), id: id.slice(4) });
+    else if (id.startsWith('p_')) d.pays.push({ ...clone(v), id: id.slice(2) });
+  });
+  return normalizeShared(d);
+}
+
+const saveShared = () => !db.hh || (LS.set('hhstate', hh) && LS.set('hhbase', hhBase) && LS.set('hhsync', hhMeta));
+function clearShared() {
+  ['hhstate', 'hhbase', 'hhsync'].forEach(k => LS.del(k));
+  hh = emptyShared(); hhBase = {}; hhMeta = { id: '', owner: '', lastPull: 0, initial: false };
+  hhKeys = null; hhKeysFor = ''; hhFresh = false; hhRids.clear();
+}
+// Haushalt gewechselt oder (auf einem anderen Gerät) verlassen: lokale Kopie passt nicht mehr
+function checkShared() {
+  if (!db.hh) { if (hhMeta.id) clearShared(); hhGone = false; return; }
+  if (hhMeta.id !== db.hh.id) { clearShared(); hhMeta.id = db.hh.id; hhGone = false; }
+}
+function loadShared() {
+  const m = LS.get('hhsync');
+  if (db.hh && m && m.id === db.hh.id && m.initial) {
+    hhMeta = m; hhBase = LS.get('hhbase') || {}; hh = normalizeShared(LS.get('hhstate'));
+  } else clearShared();
+  checkShared();
+}
+function persistShared() {
+  if (!LS.set('hhstate', hh)) toast('Lokales Speichern fehlgeschlagen – bitte Daten exportieren');
+  scheduleSync(1500);
+  updateSync();
+}
+
+async function deriveShared(keyB64) {
+  const raw = await crypto.subtle.importKey('raw', unb64(keyB64), 'HKDF', false, ['deriveBits']);
+  return splitKeys(new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: te.encode('haushaltsbuch-haushalt-v1') }, raw, 512)));
+}
+
+const SHARED = {
+  path: 'shared_items', filter: () => '&household_id=eq.' + hhMeta.id, conflict: 'household_id,id', owner: () => ({ household_id: hhMeta.id }),
+  keys: () => hhKeys, rids: hhRids, base: () => hhBase, meta: () => hhMeta, docs: () => toDocsH(hh), settings: 'hset',
+  same: (id, ls, bs) => ls === bs, alive: () => !!db.hh && db.hh.id === hhKeysFor, saveBase: () => LS.set('hhbase', hhBase),
+  merged(local, changed, first) {
+    if (changed) hh = fromDocsH(local);
+    const m = hh.members[me()];
+    if (!m || (m.left && m.left < db.hh.joined)) {   // frisch beigetreten: eintragen, Aufteilung wieder gleichmäßig
+      hh.members[me()] = { name: db.hh.name };
+      if (hh.set) hh.set.split = {};
+      changed = true;
+    }
+    saveShared();
+    const start = !hhFresh;
+    hhFresh = true;
+    if (start) applyFixed();
+    if (changed || first || start) requestRender();
+  }
+};
+
+async function syncShared() {
+  checkShared();
+  if (!db.hh) return;
+  const id = db.hh.id;
+  // Nur Mitglieder sehen den Haushalt: leere Antwort = nicht (mehr) dabei
+  const rows = await rest('GET', '?select=id,owner&id=eq.' + id, null, null, 'households');
+  if (phase !== 'ready' || !db.hh || db.hh.id !== id) return;
+  const gone = !rows || !rows.length;
+  if (gone !== hhGone) { hhGone = gone; requestRender(); }
+  if (gone) return;
+  hhMeta.owner = rows[0].owner || '';
+  if (hhKeysFor !== id) { const k = await deriveShared(db.hh.key); if (!db.hh || db.hh.id !== id) return; hhKeys = k; hhKeysFor = id; hhRids.clear(); }
+  await syncLedger(SHARED);
+}
+const syncFresh = async () => { if (syncing) await syncing; await sync(); return syncState === 'ok' && !outdated; };
+
+/* --- Personen, Anteile, Quellen für die Auswertung --- */
+const me = () => session && session.user ? session.user.id : '';
+const hhReady = () => !!(db.hh && hhMeta.initial && hh.set && !hhGone);
+const activeUids = () => Object.keys(hh.members).filter(u => !hh.members[u].left).sort();
+const personName = u => u === me() ? 'dir' : hh.members[u] ? hh.members[u].name : 'Unbekannt';
+const personLabel = u => hh.members[u] ? hh.members[u].name + (u === me() ? ' (du)' : hh.members[u].left ? ' (nicht mehr dabei)' : '') : 'Unbekannt';
+const paidBy = e => 'von ' + personName(e.by) + ' bezahlt';
+
+// Aktuelle Aufteilung; passt die gespeicherte nicht zu den Mitgliedern, wird gleichmäßig geteilt
+function defaultSplit() {
+  const act = activeUids(), sp = hh.set ? hh.set.split : {};
+  if (act.length && act.some(u => sp[u] !== undefined) && Object.keys(sp).every(u => act.includes(u)) && Object.keys(sp).length) return { ...sp };
+  return Object.fromEntries(act.map(u => [u, 1]));
+}
+// Anteil in Cent; die Summe aller Anteile ergibt immer genau den Betrag
+function shareOf(amount, split, uid) {
+  const us = Object.keys(split).sort(), sum = us.reduce((a, u) => a + split[u], 0);
+  let acc = 0;
+  for (const u of us) {
+    const from = Math.round(amount * acc / sum);
+    acc += split[u];
+    if (u === uid) return Math.round(amount * acc / sum) - from;
+  }
+  return 0;
+}
+function splitText(split) {
+  const us = Object.keys(split), sum = us.reduce((a, u) => a + split[u], 0);
+  return us.map(u => (u === me() ? 'du' : personLabel(u)) + ' ' + fmtPct(Math.round(split[u] / sum * 1000) / 10) + ' %').join(', ');
+}
+
+// Gemeinsame Kategorien den eigenen zuordnen (gleiche Id oder gleicher Name)
+function mapCat(id) {
+  const own = db.settings.expenseCategories;
+  if (own.some(c => c.id === id)) return id;
+  const sc = hh.set.categories.find(c => c.id === id);
+  const o = sc && own.find(c => c.name.toLowerCase() === sc.name.toLowerCase());
+  return o ? o.id : id;
+}
+function toSharedCat(id) {
+  const cs = hh.set.categories, own = db.settings.expenseCategories.find(c => c.id === id);
+  const x = cs.find(c => c.id === id) || (own && cs.find(c => c.name.toLowerCase() === own.name.toLowerCase())) || cs[0];
+  return x ? x.id : '';
+}
+
+/* Was gezählt wird: own = nur private Ausgaben · shared = gemeinsame in voller Höhe · all = private plus eigener Anteil */
+function src(scope) {
+  const own = db.settings.expenseCategories;
+  if (!hhReady() || scope === 'own') return { scope: 'own', entries: db.entries, fixed: db.fixed, cats: own };
+  const act = f => !!hh.members[f.by] && !hh.members[f.by].left;
+  if (scope === 'shared') {
+    return { scope, cats: hh.set.categories, entries: hh.entries.map(e => ({ ...e, shared: true, full: e.amount })),
+      fixed: hh.fixed.filter(act).map(f => ({ ...f, shared: true, full: f.amount })) };
+  }
+  const uid = me(), std = defaultSplit();
+  const mine = (x, split) => ({ ...x, shared: true, full: x.amount, amount: shareOf(x.amount, split, uid), categoryId: mapCat(x.categoryId) });
+  return { scope: 'all', cats: own.concat(hh.set.categories.filter(c => mapCat(c.id) === c.id && !own.some(o => o.id === c.id))),
+    entries: db.entries.concat(hh.entries.map(e => mine(e, e.split)).filter(e => e.amount > 0)),
+    fixed: db.fixed.concat(hh.fixed.filter(act).map(f => mine(f, std)).filter(f => f.amount > 0)) };
+}
+
+// Wer hat mehr bezahlt als seinen Anteil? (positiv = bekommt Geld zurück)
+function hhNet() {
+  const net = {}, today = todayStr(), add = (u, v) => { net[u] = (net[u] || 0) + v; };
+  hh.entries.filter(e => e.date <= today).forEach(e => { add(e.by, e.amount); Object.keys(e.split).forEach(u => add(u, -shareOf(e.amount, e.split, u))); });
+  hh.pays.forEach(p => { add(p.from, p.amount); add(p.to, -p.amount); });
+  return net;
+}
+function hhTransfers() {
+  const net = hhNet(), out = [];
+  const pos = Object.keys(net).filter(u => net[u] > 0).sort((a, b) => net[b] - net[a]), neg = Object.keys(net).filter(u => net[u] < 0).sort((a, b) => net[a] - net[b]);
+  for (let i = 0, j = 0; i < pos.length && j < neg.length;) {
+    const v = Math.min(net[pos[i]], -net[neg[j]]);
+    out.push({ from: neg[j], to: pos[i], amount: v });
+    net[pos[i]] -= v; net[neg[j]] += v;
+    if (!net[pos[i]]) i++;
+    if (!net[neg[j]]) j++;
+  }
+  return out;
 }
 
 const fmtTime = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -756,6 +1025,7 @@ function showBanner() {
   let msg = '';
   if (syncState === 'offline' && !confirmed) msg = 'Für den ersten Abgleich braucht die App eine Internetverbindung.';
   else if (syncState === 'error') msg = 'Der Abgleich hat nicht geklappt: ' + syncErr + '. Deine Änderungen sind auf diesem Gerät gespeichert und werden später übertragen.';
+  if (!msg && db.hh && hhGone) msg = 'Du gehörst nicht mehr zum gemeinsamen Haushalt. Unter Einstellungen kannst du deinen Anteil als private Ausgaben behalten und ihn von deinen Geräten entfernen.';
   if (!msg && unreadable.size) msg = unreadable.size + (unreadable.size === 1 ? ' Datensatz' : ' Datensätze') + ' vom Server ließ' + (unreadable.size === 1 ? '' : 'en') + ' sich nicht entschlüsseln und wurde' + (unreadable.size === 1 ? '' : 'n') + ' ignoriert. Deine Daten auf diesem Gerät sind unverändert. Sichere sie zur Vorsicht unter Einstellungen als Datei.';
   if (outdated) {
     b.append(h('div', { class: 'card hint' }, 'Ein anderes Gerät nutzt schon eine neuere Version der App. Damit nichts verloren geht, gleicht diese Version nicht mehr ab. Bitte neu laden.',
@@ -852,7 +1122,7 @@ function dialog({ title, text, ok = 'OK', cancel = 'Abbrechen', input, area, dan
 const ask = async (text, ok, cancel, danger) => (await dialog({ text, ok, cancel, danger })).ok;
 
 /* ---------- Berechnungen ---------- */
-const monthEntries = m => db.entries.filter(e => e.date.slice(0, 7) === m);
+const monthEntries = (m, S) => S.entries.filter(e => e.date.slice(0, 7) === m);
 const monthIncome = m => db.income.filter(r => r.month === m);
 const incomeTotal = m => sumAmt(monthIncome(m));
 const groupBudget = (g, inc) => Math.round(inc * db.budget.groupPercent[g] / 100);
@@ -915,24 +1185,32 @@ function nextDue(f) {
   return '';
 }
 
-function applyFixed() {
-  if (!confirmed) return;
+function bookFixed(fixed, entries, extra) {
   const today = todayStr();
   let changed = false;
-  db.fixed.forEach(f => {
+  fixed.forEach(f => {
     occurrences(f, today).forEach(dt => {
       if (f.done[dt]) return;
       const id = 'fx-' + f.id + '-' + dt;
-      if (!db.entries.some(e => e.id === id || (e.fixedId === f.id && e.date === dt))) {
-        db.entries.push({ id, created: Date.now(), amount: f.amount, categoryId: f.categoryId,
-          paymentId: f.paymentId, date: dt, note: f.name, fixedId: f.id });
+      if (!entries.some(e => e.id === id || (e.fixedId === f.id && e.date === dt))) {
+        entries.push({ id, created: Date.now(), amount: f.amount, categoryId: f.categoryId,
+          paymentId: f.paymentId, date: dt, note: f.name, fixedId: f.id, ...(extra ? extra(f) : {}) });
       }
       f.done[dt] = true;
-      if (f.freq === 'monthly') f.applied[dt.slice(0, 7)] = true;   // für ältere App-Versionen
+      if (f.applied && f.freq === 'monthly') f.applied[dt.slice(0, 7)] = true;   // für ältere App-Versionen
       changed = true;
     });
   });
-  if (changed) persist();
+  return changed;
+}
+function applyFixed() {
+  if (!confirmed) return;
+  if (bookFixed(db.fixed, db.entries)) persist();
+  // Gemeinsame Fixkosten; pausiert, solange der Zahler nicht (mehr) dabei ist
+  if (hhReady() && hhFresh) {
+    const std = defaultSplit();
+    if (bookFixed(hh.fixed.filter(f => activeUids().includes(f.by)), hh.entries, f => ({ by: f.by, split: { ...std } }))) persistShared();
+  }
 }
 
 /* ---------- Zustand der Oberfläche ---------- */
@@ -941,22 +1219,51 @@ function newForm(prev) {
   // Standardwert aus den Einstellungen, sonst das zuletzt verwendete, sonst das erste
   const keep = (def, id, list) => list.some(x => x.id === def) ? def : list.some(x => x.id === id) ? id : (list[0] ? list[0].id : '');
   return {
-    amount: '', note: '', date: todayStr(),
+    amount: '', note: '', date: todayStr(), scope: 'own', by: me(), split: 'std',
     categoryId: keep(df.categoryId, prev && prev.categoryId, s.expenseCategories),
     paymentId: keep(df.paymentId, prev && prev.paymentId, s.paymentMethods)
   };
 }
 function fixForm() {
   const s = db.settings, f = state.form;
-  if (!s.expenseCategories.some(c => c.id === f.categoryId)) f.categoryId = s.expenseCategories[0] ? s.expenseCategories[0].id : '';
+  fixScope(f);
+  const cats = catsOf(f);
+  if (!cats.some(c => c.id === f.categoryId)) f.categoryId = cats[0] ? cats[0].id : '';
   if (!s.paymentMethods.some(p => p.id === f.paymentId)) f.paymentId = s.paymentMethods[0] ? s.paymentMethods[0].id : '';
 }
+// Formular „Nur ich“ oder „Gemeinsam“
+const catsOf = f => f.scope === 'shared' ? hh.set.categories : db.settings.expenseCategories;
+function fixScope(f) {
+  if (f.scope !== 'shared' || !hhReady()) f.scope = 'own';
+  if (!f.by || (f.scope === 'shared' && !hh.members[f.by])) f.by = me();
+}
+function setScope(f, scope) {
+  if (f.scope === scope) return;
+  f.categoryId = scope === 'shared' ? toSharedCat(f.categoryId) : mapCat(f.categoryId);
+  f.scope = scope;
+  render();
+}
+function scopeFields(f) {
+  if (!hhReady()) return null;
+  const b = (k, label) => h('button', { type: 'button', 'aria-pressed': f.scope === k ? 'true' : 'false', onclick: () => setScope(f, k) }, label);
+  return h('div', { class: 'seg', role: 'group', 'aria-label': 'Für wen' }, b('own', 'Nur ich'), b('shared', 'Gemeinsam'));
+}
+function payerFields(f) {
+  if (f.scope !== 'shared') return null;
+  const us = activeUids();
+  if (!us.includes(f.by)) us.push(f.by);
+  return [h('label', null, 'Bezahlt von'),
+    h('select', { 'aria-label': 'Bezahlt von', value: f.by, onchange: e => { f.by = e.target.value; render(); } }, us.map(u => h('option', { value: u }, personLabel(u))))];
+}
+const list2 = (key, shared) => (shared ? hh : db)[key];
+const save2 = shared => shared ? persistShared() : persist();
+
 function newFixForm() {
   const s = db.settings, df = s.defaults || {};
   const cat = s.expenseCategories.find(c => c.id === df.fixedCategoryId) || s.expenseCategories.find(c => c.group === 'Fixkosten') || s.expenseCategories[0];
   const pay = s.paymentMethods.find(p => p.id === df.fixedPaymentId) || s.paymentMethods.find(p => /bank|giro|konto|lastschrift/i.test(p.name)) || s.paymentMethods[0];
   return { name: '', amount: '', categoryId: cat ? cat.id : '', paymentId: pay ? pay.id : '',
-    freq: FREQS[df.fixedFreq] ? df.fixedFreq : 'monthly', anchor: todayStr() };
+    freq: FREQS[df.fixedFreq] ? df.fixedFreq : 'monthly', anchor: todayStr(), scope: 'own', by: me() };
 }
 function newSvForm(prev) {
   const accs = db.settings.savingsAccounts;
@@ -976,7 +1283,7 @@ function loadChart() {
   return c;
 }
 const state = { tab: 'enter', month: ym(new Date()), editId: null, form: newForm(), focusId: null, unitPref: {},
-  fixForm: newFixForm(), fixEditId: null, reportMode: 'month', year: new Date().getFullYear(), open: new Set(),
+  fixForm: newFixForm(), fixEditId: null, reportMode: 'month', scope: 'all', editShared: false, fixShared: false, year: new Date().getFullYear(), open: new Set(),
   accEdit: null, accForm: null,   // Posten anlegen ('new') oder bearbeiten (Id)
   svForm: newSvForm(), svEditId: null, svYear: new Date().getFullYear(), chart: loadChart() };
 
@@ -1011,13 +1318,15 @@ function viewEnter() {
 
   wrap.append(h('div', { class: 'card' },
     h('h2', null, editing ? 'Eintrag bearbeiten' : 'Neuer Eintrag'),
+    scopeFields(f),
     h('label', null, 'Betrag (€)'),
     h('input', { class: 'amount', type: 'text', inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off',
       'aria-label': 'Betrag in Euro', value: f.amount, oninput: e => { f.amount = e.target.value; } }),
     h('label', null, 'Kategorie'),
-    selectFor(s.expenseCategories, f.categoryId, v => { f.categoryId = v; }, 'Kategorie'),
-    h('label', null, 'Zahlungsmittel'),
-    selectFor(s.paymentMethods, f.paymentId, v => { f.paymentId = v; }, 'Zahlungsmittel'),
+    selectFor(catsOf(f), f.categoryId, v => { f.categoryId = v; }, 'Kategorie'),
+    payerFields(f),
+    f.by === me() || f.scope === 'own' ? [h('label', null, 'Zahlungsmittel'), selectFor(s.paymentMethods, f.paymentId, v => { f.paymentId = v; }, 'Zahlungsmittel')] : null,
+    f.scope === 'shared' && splitField(f),
     h('label', null, 'Datum'),
     h('input', { type: 'date', value: f.date, oninput: e => { f.date = e.target.value; } }),
     h('label', null, 'Notiz (optional)'),
@@ -1028,66 +1337,98 @@ function viewEnter() {
       h('button', { class: 'danger', onclick: deleteEntry }, 'Löschen'))
   ));
 
-  const list = monthEntries(state.month)
+  const own = monthEntries(state.month, src('all'));
+  const list = (hhReady() ? monthEntries(state.month, src('own')).concat(monthEntries(state.month, src('shared'))) : own.slice())
     .sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0));
 
   wrap.append(h('div', { class: 'card' },
     monthNav(),
-    h('div', { class: 'total' }, 'Ausgaben gesamt: ', h('strong', null, money(sumAmt(list)))),
+    h('div', { class: 'total' }, hhReady() ? 'Deine Ausgaben inkl. Anteil: ' : 'Ausgaben gesamt: ', h('strong', null, money(sumAmt(own)))),
     list.length ? list.map(entryRow) : h('p', { class: 'muted' }, 'Noch keine Einträge in diesem Monat.')
   ));
   return wrap;
 }
 
+function splitField(f) {
+  const old = state.editShared && hh.entries.find(x => x.id === state.editId);
+  return [h('label', null, 'Aufteilung'),
+    h('select', { 'aria-label': 'Aufteilung', value: f.split, onchange: e => { f.split = e.target.value; } },
+      old && h('option', { value: 'keep' }, 'Wie bisher (' + splitText(old.split) + ')'),
+      h('option', { value: 'std' }, 'Wie im Haushalt (' + splitText(defaultSplit()) + ')'),
+      activeUids().length > 1 && activeUids().map(u => h('option', { value: u }, 'Nur für ' + (u === me() ? 'dich' : personLabel(u)))))];
+}
+
+// Unterzeile eines Eintrags; bei gemeinsamen mit Zahler und eigenem Anteil
+function entrySub(e, share) {
+  const pay = e.shared && e.by !== me() ? paidBy(e) : nameOf(db.settings.paymentMethods, e.paymentId);
+  return [e.shared ? 'Gemeinsam' : '', pay, fmtDate(e.date), e.fixedId ? 'Fixkosten' : '', e.note, share].filter(Boolean).join(' · ');
+}
+const catName = e => nameOf(e.shared && hh.set ? hh.set.categories.concat(db.settings.expenseCategories) : db.settings.expenseCategories, e.categoryId);
+
 function entryRow(e) {
-  const s = db.settings;
-  const sub = [nameOf(s.paymentMethods, e.paymentId), fmtDate(e.date), e.fixedId ? 'Fixkosten' : '', e.note].filter(Boolean).join(' · ');
-  return h('button', { class: 'entry' + (e.id === state.editId ? ' editing' : ''), onclick: () => editEntry(e.id) },
-    h('span', { class: 'info' }, h('strong', null, nameOf(s.expenseCategories, e.categoryId)), h('small', null, sub)),
+  const on = e.id === state.editId && !!e.shared === state.editShared;
+  return h('button', { class: 'entry' + (on ? ' editing' : ''), onclick: () => editEntry(e.id, e.shared) },
+    h('span', { class: 'info' }, h('strong', null, catName(e)), h('small', { class: e.shared ? 'wrap' : '' }, entrySub(e, e.shared ? 'dein Anteil ' + money(shareOf(e.amount, e.split, me())) : ''))),
     h('span', { class: 'amt' }, money(e.amount)));
 }
 
 function saveEntry() {
-  const f = state.form;
+  const f = state.form, shared = f.scope === 'shared' && hhReady(), mine = !shared || f.by === me();
   const cents = parseAmount(f.amount);
   if (!(cents > 0)) return toast('Bitte einen gültigen Betrag eingeben, z. B. 12,50');
-  if (!f.categoryId || !f.paymentId) return toast('Bitte Kategorie und Zahlungsmittel wählen');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return toast('Bitte ein Datum wählen');
-  const data = { amount: cents, categoryId: f.categoryId, paymentId: f.paymentId, date: f.date, note: f.note.trim() };
-  if (state.editId) {
-    const e = db.entries.find(x => x.id === state.editId);
-    if (e) Object.assign(e, data);
-    state.editId = null;
-  } else {
-    db.entries.push({ id: uid(), created: Date.now(), ...data });
+  if (!f.categoryId || (mine && !f.paymentId)) return toast('Bitte Kategorie und Zahlungsmittel wählen');
+  if (!isDate(f.date)) return toast('Bitte ein Datum wählen');
+  const data = { amount: cents, categoryId: f.categoryId, date: f.date, note: f.note.trim() };
+  if (mine) data.paymentId = f.paymentId;
+  const old = state.editId ? list2('entries', state.editShared).find(x => x.id === state.editId) : null;
+  if (old && state.editShared && !shared && old.by !== me()) return toast('Das hat jemand anderes bezahlt und kann deshalb nicht privat werden');
+  if (shared) {
+    data.by = f.by;
+    if (!mine && !(old && old.by === f.by)) data.paymentId = '';
+    if (f.split !== 'keep' || !state.editShared) data.split = hh.members[f.split] ? { [f.split]: 1 } : defaultSplit();
   }
-  persist();
+  if (old && state.editShared === shared) {
+    Object.assign(old, data);
+  } else {
+    if (old) {   // von privat nach gemeinsam oder umgekehrt verschieben
+      const box = state.editShared ? hh : db;
+      box.entries = box.entries.filter(x => x !== old);
+      save2(state.editShared);
+    }
+    list2('entries', shared).push({ id: uid(), created: Date.now(), ...data });
+  }
+  state.editId = null; state.editShared = false;
+  save2(shared);
   state.month = f.date.slice(0, 7);
-  state.form = newForm(f);
-  toast('Gespeichert');
+  state.form = newForm(shared ? { ...f, categoryId: mapCat(f.categoryId) } : f);
+  toast(shared ? 'Gemeinsam gespeichert' : 'Gespeichert');
   render();
 }
 
-function editEntry(id) {
-  const e = db.entries.find(x => x.id === id);
+function editEntry(id, shared) {
+  shared = !!shared;
+  const e = list2('entries', shared).find(x => x.id === id);
   if (!e) return;
-  state.editId = id;
-  state.form = { ...newForm(e), categoryId: e.categoryId, paymentId: e.paymentId, amount: centsToStr(e.amount), note: e.note || '', date: e.date };
+  state.editId = id; state.editShared = shared;
+  const nf = newForm(e);
+  state.form = { ...nf, categoryId: e.categoryId, paymentId: e.paymentId || nf.paymentId, amount: centsToStr(e.amount), note: e.note || '', date: e.date,
+    scope: shared ? 'shared' : 'own', by: shared ? e.by : me(), split: shared ? 'keep' : 'std' };
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function cancelEdit() {
-  state.editId = null;
+  state.editId = null; state.editShared = false;
   state.form = newForm(state.form);
   render();
 }
 
 async function deleteEntry() {
-  if (!await ask('Diesen Eintrag löschen?', 'Löschen', 'Abbrechen', true)) return;
-  db.entries = db.entries.filter(x => x.id !== state.editId);
-  persist();
-  state.editId = null;
+  const shared = state.editShared, box = shared ? hh : db;
+  if (!await ask(shared ? 'Diesen gemeinsamen Eintrag für alle löschen?' : 'Diesen Eintrag löschen?', 'Löschen', 'Abbrechen', true)) return;
+  box.entries = box.entries.filter(x => x.id !== state.editId);
+  save2(shared);
+  state.editId = null; state.editShared = false;
   state.form = newForm(state.form);
   toast('Gelöscht');
   render();
@@ -1114,7 +1455,7 @@ function budgetLine(label, spent, budget) {
 }
 
 /* Fixkosten im Monat: was schon abgebucht ist und was noch kommt */
-function fixedMonth(m) {
+function fixedMonth(m, S) {
   const today = todayStr();
   const [y, mo] = m.split('-').map(Number);
   const first = m + '-01', last = m + '-' + pad(daysIn(y, mo));
@@ -1125,15 +1466,15 @@ function fixedMonth(m) {
     return items.get(id);
   };
   // Gebuchtes: echte Einträge (auch nachträglich geänderte Beträge zählen so, wie sie gebucht sind)
-  db.entries.forEach(e => {
+  S.entries.forEach(e => {
     if (!e.fixedId || e.date < first || e.date > last) return;
-    const fx = db.fixed.find(f => f.id === e.fixedId);
+    const fx = S.fixed.find(f => f.id === e.fixedId);
     const it = get(e.fixedId, fx ? fx.name : (e.note || 'Fixkosten'));
     if (e.date <= today) { it.paid += e.amount; it.nPaid++; it.dates.push(e.date); }
     else { it.open += e.amount; it.nOpen++; it.openDates.push(e.date); }
   });
   // Noch kommend: künftige Termine dieses Monats
-  db.fixed.forEach(f => {
+  S.fixed.forEach(f => {
     occurrences(f, last).forEach(dt => {
       if (dt < first || dt <= today || f.done[dt]) return;
       const it = get(f.id, f.name);
@@ -1160,11 +1501,13 @@ function fixedStatus(r) {
   return r.nPaid + ' von ' + (r.nPaid + r.nOpen) + ' Buchungen bezahlt · nächste am ' + shortDate(r.openDates[0]);
 }
 
-function fixedReportCard(m) {
-  const { rows, paid, total } = fixedMonth(m);
+const scopeNote = S => !hhReady() ? '' : S.scope === 'own' ? 'nur private' : S.scope === 'shared' ? 'gemeinsame, volle Höhe' : 'mit deinem Anteil';
+function fixedReportCard(m, S) {
+  const { rows, paid, total } = fixedMonth(m, S);
+  const note = scopeNote(S);
   if (!rows.length) {
     return h('div', { class: 'card' }, h('h2', null, 'Fixkosten im Monat'),
-      h('p', { class: 'muted' }, db.fixed.length ? 'In diesem Monat fallen keine Fixkosten an.' : 'Noch keine Fixkosten angelegt. Das geht unter „Budget“.'));
+      h('p', { class: 'muted' }, S.fixed.length ? 'In diesem Monat fallen keine Fixkosten an.' : 'Noch keine Fixkosten angelegt. Das geht unter „Budget“.'));
   }
   const open = total - paid;
   const pct = total > 0 ? Math.round(paid / total * 1000) / 10 : 0;
@@ -1183,7 +1526,7 @@ function fixedReportCard(m) {
   list.querySelectorAll('.bar').forEach(b => b.classList.add('thin', 'fill'));
 
   return h('div', { class: 'card' },
-    h('div', { class: 'sub' }, 'Fixkosten · ' + monthLabel(m)),
+    h('div', { class: 'sub' }, 'Fixkosten · ' + monthLabel(m) + (note ? ' · ' + note : '')),
     h('div', { class: 'big' }, money(paid)),
     h('div', { class: 'sub' }, open > 0
       ? 'von ' + money(total) + ' schon abgebucht (' + fmtPct(pct) + ' %) · noch ' + money(open) + ' offen'
@@ -1191,15 +1534,13 @@ function fixedReportCard(m) {
     barRow('Bereits abgebucht', paid, total > 0 ? paid / total * 100 : 0, 'paid'),
     barRow('Fixkosten im Monat gesamt', total, 100, 'total'),
     list,
-    db.fixed.length && fixedAvg() !== total ? fixedCompare('Durchschnitt pro Monat (wie unter „Budget“)', fixedAvg(), m) : null);
+    S.scope === src('all').scope && S.fixed.length && fixedAvg(S) !== total ? fixedCompare('Durchschnitt pro Monat (wie unter „Budget“)', fixedAvg(S), m, S) : null);
 }
 
 /* Aufklappbare Liste der einzelnen Ausgaben unter einer Zeile (wie bei den Fixkosten) */
 function entryMini(e) {
-  const s = db.settings;
-  const sub = [nameOf(s.paymentMethods, e.paymentId), fmtDate(e.date), e.fixedId ? 'Fixkosten' : '', e.note].filter(Boolean).join(' · ');
-  return h('button', { class: 'entry mini', onclick: () => { state.tab = 'enter'; state.month = e.date.slice(0, 7); editEntry(e.id); } },
-    h('span', { class: 'info' }, h('strong', null, nameOf(s.expenseCategories, e.categoryId)), h('small', null, sub)),
+  return h('button', { class: 'entry mini', onclick: () => { state.tab = 'enter'; state.month = e.date.slice(0, 7); editEntry(e.id, e.shared); } },
+    h('span', { class: 'info' }, h('strong', null, catName(e)), h('small', { class: e.shared ? 'wrap' : '' }, entrySub(e, e.shared && e.full !== e.amount ? 'Anteil von ' + money(e.full) : ''))),
     h('span', { class: 'amt' }, money(e.amount)));
 }
 
@@ -1221,21 +1562,25 @@ function budgetDrop(key, label, spent, budget, list) {
   return drop(key, line, list);
 }
 
-function payCard(ents, scope) {
-  const s = db.settings, by = {};
-  ents.forEach(e => { (by[e.paymentId] || (by[e.paymentId] = [])).push(e); });
+function payCard(ents, scope, S) {
+  const s = db.settings, by = {}, other = {};
+  ents.forEach(e => { const box = e.shared && (S.scope === 'shared' || e.by !== me()) ? other : by, k = box === other ? e.by : e.paymentId; (box[k] || (box[k] = [])).push(e); });
   const pays = s.paymentMethods.filter(p => by[p.id]);
+  const rest = Object.keys(other).map(u => ({ id: 'u-' + u, name: S.scope === 'shared' ? personLabel(u) : 'Von ' + personLabel(u) + ' bezahlt (dein Anteil)', list: other[u] }));
+  const unknown = ents.filter(e => !other[e.by] && !s.paymentMethods.some(p => p.id === e.paymentId));
+  if (unknown.length) rest.push({ id: 'none', name: 'Ohne Zahlungsmittel', list: unknown });
+  const all = pays.map(p => ({ id: p.id, name: p.name, list: by[p.id] })).concat(rest);
   return h('div', { class: 'card' },
-    h('h2', null, 'Nach Zahlungsmittel'),
-    pays.length
-      ? pays.map(p => drop(scope + 'pay-' + p.id, sline(p.name, money(sumAmt(by[p.id]))), by[p.id]))
+    h('h2', null, S.scope === 'shared' ? 'Wer hat bezahlt?' : 'Nach Zahlungsmittel'),
+    all.length
+      ? all.map(p => drop(scope + 'pay-' + p.id, sline(p.name, money(sumAmt(p.list))), p.list))
       : h('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Zeitraum.'));
 }
 
-function catCard(ents, scope, months) {
-  const s = db.settings, by = {}, spent = sumAmt(ents);
+function catCard(ents, scope, S, months) {
+  const by = {}, spent = sumAmt(ents);
   ents.forEach(e => { (by[e.categoryId] || (by[e.categoryId] = [])).push(e); });
-  const cats = s.expenseCategories.map(c => ({ c, list: by[c.id] || [], v: sumAmt(by[c.id] || []) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+  const cats = S.cats.map(c => ({ c, list: by[c.id] || [], v: sumAmt(by[c.id] || []) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
   return h('div', { class: 'card' },
     h('h2', null, 'Nach Kategorie'),
     cats.length
@@ -1245,14 +1590,14 @@ function catCard(ents, scope, months) {
 }
 
 // Budget: incOf liefert die Einnahmen, gBudget/cBudget die Budgets für den Zeitraum
-function budgetCard(ents, scope, inc, gBudget, cBudget) {
+function budgetCard(ents, scope, S, inc, gBudget, cBudget) {
   const s = db.settings, bc = h('div', { class: 'card' }, h('h2', null, 'Budget'));
   if (inc <= 0) {
     bc.append(h('p', { class: 'muted' }, 'Trage unter „Budget“ deine Einnahmen ein. Dann siehst du hier, wie viel von deinem Budget schon verbraucht ist.'));
     return bc;
   }
   GROUPS.forEach(g => {
-    const ids = new Set(s.expenseCategories.filter(c => c.group === g).map(c => c.id));
+    const ids = new Set(S.cats.filter(c => c.group === g).map(c => c.id));
     const list = ents.filter(e => ids.has(e.categoryId));
     bc.append(budgetDrop(scope + 'grp-' + g, g + ' (' + fmtPct(db.budget.groupPercent[g]) + ' %)', sumAmt(list), gBudget(g), list));
   });
@@ -1274,45 +1619,91 @@ function modeSwitch() {
 }
 
 // Kennzahlen „inkl. geplanter Fixkosten“
-function plannedBlock(inc, spent, planned, title) {
+function plannedBlock(inc, spent, planned, title, noInc) {
   const tot = spent + planned, saldo = inc - tot;
   return [h('h2', { class: 'subh' }, title),
     h('div', { class: 'kpis' },
       kpi('Geplante Fixkosten', money(planned)),
       kpi('Ausgaben gesamt', money(tot)),
-      kpi('Saldo', money(saldo), saldo < 0 ? 'neg' : 'pos'))];
+      noInc ? null : kpi('Saldo', money(saldo), saldo < 0 ? 'neg' : 'pos'))];
+}
+
+const SCOPES = { own: 'Meine', shared: 'Gemeinsam', all: 'Alles' };
+const SCOPE_TEXT = { own: 'Nur deine privaten Ausgaben.', shared: 'Alle gemeinsamen Ausgaben in voller Höhe.', all: 'Deine privaten Ausgaben plus dein Anteil an den gemeinsamen.' };
+function scopeSwitch() {
+  if (!hhReady()) return null;
+  return [h('div', { class: 'seg seg3', role: 'group', 'aria-label': 'Welche Ausgaben' }, Object.keys(SCOPES).map(k => h('button', { 'aria-pressed': state.scope === k ? 'true' : 'false',
+    onclick: () => { state.scope = k; render(); } }, SCOPES[k]))),
+    h('p', { class: 'sub' }, SCOPE_TEXT[state.scope])];
+}
+function sharedKpis(ents) {
+  const mine = ents.reduce((a, e) => a + shareOf(e.amount, e.split, me()), 0);
+  return h('div', { class: 'kpis' }, kpi('Gemeinsam', money(sumAmt(ents))), kpi('Dein Anteil', money(mine)), kpi('Von dir bezahlt', money(sumAmt(ents.filter(e => e.by === me())))));
+}
+
+/* Abrechnung: wer schuldet wem wie viel (über alle Monate) */
+function settleCard() {
+  const tr = hhTransfers(), who = u => u === me() ? 'Du' : personLabel(u);
+  const line = t => t.from === me() ? 'Du schuldest ' + personLabel(t.to) : who(t.from) + ' schuldet ' + (t.to === me() ? 'dir' : personLabel(t.to));
+  const pays = hh.pays.slice().sort((a, b) => b.date.localeCompare(a.date) || b.created - a.created);
+  return h('div', { class: 'card hl', id: 'settle' },
+    h('h2', null, 'Abrechnung'),
+    h('p', { class: 'sub' }, 'Über alle Monate bis heute.'),
+    tr.length ? tr.map(t => h('div', { class: 'brow' }, sline(line(t), money(t.amount)),
+      h('div', { class: 'row' }, h('button', { onclick: () => addPay(t) }, 'Ausgleich eintragen'))))
+      : h('p', null, activeUids().length > 1 ? 'Alles ausgeglichen ✓' : 'Noch bist du allein im Haushalt. Lade unter Einstellungen jemanden ein.'),
+    pays.length ? h('details', { class: 'fx', open: state.open.has('pays'), ontoggle: e => { if (e.target.open) state.open.add('pays'); else state.open.delete('pays'); } },
+      h('summary', null, 'Ausgleichszahlungen (' + pays.length + ')'),
+      pays.map(p => h('div', { class: 'item' }, h('span', { class: 'iname' }, who(p.from) + ' → ' + (p.to === me() ? 'dich' : personLabel(p.to)), h('small', { class: 'sub' }, ' · ' + fmtDate(p.date))),
+        h('strong', null, money(p.amount)),
+        h('button', { class: 'danger', 'aria-label': 'Ausgleich löschen', onclick: async () => {
+          if (!await ask('Diese Ausgleichszahlung löschen?', 'Löschen', 'Abbrechen', true)) return;
+          hh.pays = hh.pays.filter(x => x.id !== p.id); persistShared(); render();
+        } }, '✕')))) : null);
+}
+async function addPay(t) {
+  const res = await dialog({ title: 'Ausgleich eintragen', text: (t.from === me() ? 'Du zahlst an ' + personLabel(t.to) : personLabel(t.from) + ' zahlt an ' + (t.to === me() ? 'dich' : personLabel(t.to))) + '. Betrag in Euro:', input: centsToStr(t.amount), ok: 'Eintragen' });
+  if (!res.ok) return;
+  const c = parseAmount(res.value);
+  if (!(c > 0)) return toast('Bitte einen gültigen Betrag eingeben');
+  hh.pays.push({ id: uid(), from: t.from, to: t.to, amount: c, date: todayStr(), created: Date.now() });
+  persistShared(); toast('Ausgleich eingetragen'); render();
 }
 
 function viewReport() {
   if (state.reportMode === 'year') return viewYear();
-  const m = state.month, s = db.settings;
-  const ents = monthEntries(m);
+  const m = state.month, s = db.settings, S = src(state.scope), sh = S.scope === 'shared';
+  const ents = monthEntries(m, S);
   const spent = sumAmt(ents);
   const inc = incomeTotal(m);
   const saldo = inc - spent;
-  const fm = fixedMonth(m);
+  const fm = fixedMonth(m, S);
   const wrap = h('div');
 
-  wrap.append(h('div', { class: 'card' }, modeSwitch(), monthNav(),
-    h('div', { class: 'kpis' },
+  wrap.append(h('div', { class: 'card' }, modeSwitch(), scopeSwitch(), monthNav(),
+    sh ? sharedKpis(ents) : h('div', { class: 'kpis' },
       kpi('Einnahmen', money(inc)),
       kpi('Ausgaben', money(spent)),
       kpi('Saldo', money(saldo), saldo < 0 ? 'neg' : 'pos')),
-    m >= ym(new Date()) ? plannedBlock(inc, spent, fm.planned, 'Inkl. noch geplanter Fixkosten') : null));
+    m >= ym(new Date()) ? plannedBlock(inc, spent, fm.planned, 'Inkl. noch geplanter Fixkosten', sh) : null));
 
-  s.paymentMethods.filter(p => p.name.toLowerCase().includes('kredit')).forEach(p => {
-    const list = ents.filter(e => e.paymentId === p.id);
+  if (S.scope !== 'own' && hhReady()) wrap.append(settleCard());
+
+  // Kreditkarte: immer der volle Betrag, der auf der Abrechnung steht – auch bei gemeinsamen Ausgaben
+  const paidByMe = monthEntries(m, src('own')).concat(hhReady() ? monthEntries(m, src('shared')).filter(e => e.by === me()) : []);
+  if (!sh) s.paymentMethods.filter(p => p.name.toLowerCase().includes('kredit')).forEach(p => {
+    const list = paidByMe.filter(e => e.paymentId === p.id);
     wrap.append(h('div', { class: 'card hl' },
       h('div', { class: 'sub' }, p.name + ' · ' + monthLabel(m)),
       h('div', { class: 'big' }, money(sumAmt(list))),
-      h('div', { class: 'sub' }, 'Zum Abgleich mit der Abrechnung · ' + countText(list.length)),
+      h('div', { class: 'sub' }, 'Zum Abgleich mit der Abrechnung · ' + countText(list.length) + (list.some(e => e.shared) ? ' · gemeinsame Ausgaben in voller Höhe' : '')),
       list.length ? drop('m-cc-' + p.id, h('strong', null, 'Einzelne Buchungen (' + list.length + ')'), list) : null));
   });
 
-  wrap.append(fixedReportCard(m));
-  wrap.append(payCard(ents, 'm-'));
-  wrap.append(budgetCard(ents, 'm-', inc, g => groupBudget(g, inc), c => catBudget(c, inc)));
-  wrap.append(catCard(ents, 'm-'));
+  wrap.append(fixedReportCard(m, S));
+  wrap.append(payCard(ents, 'm-', S));
+  if (!sh) wrap.append(budgetCard(ents, 'm-', S, inc, g => groupBudget(g, inc), c => catBudget(c, inc)));
+  wrap.append(catCard(ents, 'm-', S));
   return wrap;
 }
 
@@ -1320,10 +1711,11 @@ function viewReport() {
 function viewYear() {
   const Y = state.year, cur = ym(new Date());
   const months = Array.from({ length: 12 }, (_, i) => Y + '-' + pad(i + 1));
-  const ents = db.entries.filter(e => e.date.startsWith(Y + '-'));
+  const S = src(state.scope), sh = S.scope === 'shared';
+  const ents = S.entries.filter(e => e.date.startsWith(Y + '-'));
   const rows = months.map(m => {
-    const inc = incomeTotal(m), list = ents.filter(e => e.date.slice(0, 7) === m);
-    const fm = fixedMonth(m);
+    const inc = sh ? 0 : incomeTotal(m), list = ents.filter(e => e.date.slice(0, 7) === m);
+    const fm = fixedMonth(m, S);
     return { m, inc, exp: sumAmt(list), planned: m >= cur ? fm.planned : 0, fm };
   });
   const inc = rows.reduce((a, r) => a + r.inc, 0), spent = sumAmt(ents), planned = rows.reduce((a, r) => a + r.planned, 0);
@@ -1331,16 +1723,16 @@ function viewYear() {
   const shiftYear = d => { state.year += d; render(); };
   const wrap = h('div');
 
-  wrap.append(h('div', { class: 'card' }, modeSwitch(),
+  wrap.append(h('div', { class: 'card' }, modeSwitch(), scopeSwitch(),
     h('div', { class: 'monthnav' },
       h('button', { 'aria-label': 'Vorheriges Jahr', onclick: () => shiftYear(-1) }, '‹'),
       h('strong', null, 'Jahr ' + Y),
       h('button', { 'aria-label': 'Nächstes Jahr', onclick: () => shiftYear(1) }, '›')),
-    h('div', { class: 'kpis' },
+    sh ? sharedKpis(ents) : h('div', { class: 'kpis' },
       kpi('Einnahmen', money(inc)),
       kpi('Ausgaben', money(spent)),
       kpi('Saldo', money(saldo), saldo < 0 ? 'neg' : 'pos')),
-    planned > 0 ? plannedBlock(inc, spent, planned, 'Inkl. noch geplanter Fixkosten bis Jahresende') : null));
+    planned > 0 ? plannedBlock(inc, spent, planned, 'Inkl. noch geplanter Fixkosten bis Jahresende', sh) : null));
 
   // Monate
   const maxV = Math.max(1, ...rows.map(r => Math.max(r.inc, r.exp + r.planned)));
@@ -1354,12 +1746,12 @@ function viewYear() {
       be.style.width = (r.exp / maxV * 100) + '%';
       return h('button', { class: 'mrow' + (r.m === cur ? ' now' : ''), onclick: () => { state.reportMode = 'month'; state.month = r.m; render(); window.scrollTo(0, 0); } },
         h('span', { class: 'top' }, h('strong', null, monthLabel(r.m).split(' ')[0]),
-          h('span', { class: sal < 0 ? 'neg' : (r.inc || r.exp ? 'pos' : 'muted') }, r.inc || r.exp ? signed(sal) : '–')),
-        h('span', { class: 'mbar in', role: 'img', 'aria-label': 'Einnahmen ' + money(r.inc) }, bi),
+          sh ? h('span', null, r.exp ? money(r.exp) : '–') : h('span', { class: sal < 0 ? 'neg' : (r.inc || r.exp ? 'pos' : 'muted') }, r.inc || r.exp ? signed(sal) : '–')),
+        sh ? null : h('span', { class: 'mbar in', role: 'img', 'aria-label': 'Einnahmen ' + money(r.inc) }, bi),
         h('span', { class: 'mbar out', role: 'img', 'aria-label': 'Ausgaben ' + money(r.exp) }, be),
-        h('small', null, 'Ein ' + money(r.inc) + ' · Aus ' + money(r.exp) + (r.planned ? ' · geplant ' + money(r.planned) : '')));
+        h('small', null, (sh ? 'Ausgaben ' : 'Ein ' + money(r.inc) + ' · Aus ') + money(r.exp) + (r.planned ? ' · geplant ' + money(r.planned) : '')));
     }),
-    h('div', { class: 'legend' }, h('span', null, h('i', { class: 'dot c-in' }), 'Einnahmen'), h('span', null, h('i', { class: 'dot c-out' }), 'Ausgaben'))));
+    sh ? null : h('div', { class: 'legend' }, h('span', null, h('i', { class: 'dot c-in' }), 'Einnahmen'), h('span', null, h('i', { class: 'dot c-out' }), 'Ausgaben'))));
 
   // Fixkosten im Jahr
   const fx = new Map();
@@ -1392,12 +1784,12 @@ function viewYear() {
   }
   wrap.append(fxCard);
 
-  wrap.append(payCard(ents, 'y-'));
+  wrap.append(payCard(ents, 'y-', S));
   const sumOver = f => rows.reduce((a, r) => a + f(r.inc), 0);
-  wrap.append(budgetCard(ents, 'y-', inc, g => sumOver(i => groupBudget(g, i)),
+  if (!sh) wrap.append(budgetCard(ents, 'y-', S, inc, g => sumOver(i => groupBudget(g, i)),
     c => db.budget.categories[c.id] ? sumOver(i => catBudget(c, i)) : null));
   const nMonths = Y < new Date().getFullYear() ? 12 : Y > new Date().getFullYear() ? 12 : new Date().getMonth() + 1;
-  wrap.append(catCard(ents, 'y-', nMonths));
+  wrap.append(catCard(ents, 'y-', S, nMonths));
   return wrap;
 }
 
@@ -1416,7 +1808,7 @@ function rhythmText(f) {
 }
 
 const perMonth = f => f.amount * PER_MONTH[f.freq];
-const fixedAvg = () => Math.round(db.fixed.reduce((a, x) => a + perMonth(x), 0));
+const fixedAvg = S => Math.round(S.fixed.reduce((a, x) => a + perMonth(x), 0));
 // Warum „fällig im Monat“ und „Durchschnitt pro Monat“ abweichen können
 const FIXED_GAP = 'Der Durchschnitt verteilt jährliche, halb- und vierteljährliche Posten gleichmäßig auf alle Monate – auch solche, deren erste Buchung noch in der Zukunft liegt. Im einzelnen Monat zählt nur, was dort wirklich fällig ist. Über ein volles Jahr gleicht sich das aus. Liegt der Durchschnitt über jedem bisherigen Monat, ist meist ein Posten noch gar nicht fällig geworden.';
 function firstDueFrom(f, start) {
@@ -1427,10 +1819,10 @@ function firstDueFrom(f, start) {
   return '';
 }
 // Je Posten: Anteil im Durchschnitt und tatsächlich im Monat m
-function fixedBreakdown(m) {
-  const fm = fixedMonth(m), due = new Map(fm.rows.map(r => [r.id, r.total]));
+function fixedBreakdown(m, S) {
+  const fm = fixedMonth(m, S), due = new Map(fm.rows.map(r => [r.id, r.total]));
   const out = [];
-  db.fixed.forEach(f => {
+  S.fixed.forEach(f => {
     const avg = Math.round(perMonth(f)), d = due.get(f.id) || 0;
     if (avg === d) return;
     const next = d ? '' : firstDueFrom(f, m + '-01');
@@ -1439,14 +1831,14 @@ function fixedBreakdown(m) {
       h('div', { class: 'sub' }, rhythmText(f) + ' · in ' + monthLabel(m) + ': ' + money(d) + (next ? ' · nächste Buchung am ' + fmtDate(next) : ''))));
   });
   fm.rows.forEach(r => {
-    if (db.fixed.some(f => f.id === r.id)) return;
+    if (S.fixed.some(f => f.id === r.id)) return;
     out.push(h('div', { class: 'fxi' }, h('div', { class: 'top' }, h('strong', null, r.name), h('span', null, money(r.total))),
       h('div', { class: 'sub' }, 'Posten gelöscht, in diesem Monat aber gebucht – zählt nicht im Durchschnitt')));
   });
   return out;
 }
-function fixedCompare(label, value, m) {
-  const rows = fixedBreakdown(m);
+function fixedCompare(label, value, m, S) {
+  const rows = fixedBreakdown(m, S);
   return h('details', { class: 'fx' },
     h('summary', null, h('span', null, label + ': ', h('strong', null, money(value)))),
     h('p', { class: 'sub' }, FIXED_GAP),
@@ -1455,17 +1847,20 @@ function fixedCompare(label, value, m) {
 
 function fixFixForm() {
   const s = db.settings, f = state.fixForm;
-  if (!s.expenseCategories.some(c => c.id === f.categoryId)) f.categoryId = newFixForm().categoryId;
+  fixScope(f);
+  if (!catsOf(f).some(c => c.id === f.categoryId)) f.categoryId = f.scope === 'shared' ? toSharedCat(newFixForm().categoryId) : newFixForm().categoryId;
   if (!s.paymentMethods.some(p => p.id === f.paymentId)) f.paymentId = newFixForm().paymentId;
   if (!FREQS[f.freq]) f.freq = 'monthly';
-  if (state.fixEditId && !db.fixed.some(x => x.id === state.fixEditId)) { state.fixEditId = null; state.fixForm = newFixForm(); }
+  if (state.fixEditId && !list2('fixed', state.fixShared).some(x => x.id === state.fixEditId)) { state.fixEditId = null; state.fixForm = newFixForm(); }
 }
 
-function editFixed(id) {
-  const x = db.fixed.find(i => i.id === id);
+function editFixed(id, shared) {
+  shared = !!shared;
+  const x = list2('fixed', shared).find(i => i.id === id);
   if (!x) return;
-  state.fixEditId = id;
-  state.fixForm = { name: x.name, amount: centsToStr(x.amount), categoryId: x.categoryId, paymentId: x.paymentId, freq: x.freq, anchor: x.anchor };
+  state.fixEditId = id; state.fixShared = shared;
+  state.fixForm = { name: x.name, amount: centsToStr(x.amount), categoryId: x.categoryId, paymentId: x.paymentId, freq: x.freq, anchor: x.anchor,
+    scope: shared ? 'shared' : 'own', by: shared ? x.by : me() };
   render();
   const el = document.getElementById('fixform');
   if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1478,59 +1873,63 @@ function cancelFixed() {
 }
 
 async function saveFixed() {
-  const f = state.fixForm;
+  const f = state.fixForm, shared = f.scope === 'shared' && hhReady(), mine = !shared || f.by === me();
   const name = f.name.trim();
   const cents = parseAmount(f.amount);
   if (!name) return toast('Bitte eine Bezeichnung eingeben, z. B. Miete');
   if (!(cents > 0)) return toast('Bitte einen gültigen Betrag eingeben, z. B. 850,00');
-  if (!f.categoryId || !f.paymentId) return toast('Bitte Kategorie und Zahlungsmittel wählen');
+  if (!f.categoryId || (mine && !f.paymentId)) return toast('Bitte Kategorie und Zahlungsmittel wählen');
   if (!FREQS[f.freq]) return toast('Bitte einen Rhythmus wählen');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.anchor)) return toast('Bitte das Datum der ersten Buchung wählen');
+  if (!isDate(f.anchor)) return toast('Bitte das Datum der ersten Buchung wählen');
   const today = todayStr();
+  const legacy = shared ? {} : { start: f.anchor.slice(0, 7), day: Math.min(28, parseInt(f.anchor.slice(8), 10)) };
+  const old = state.fixEditId ? list2('fixed', state.fixShared).find(i => i.id === state.fixEditId) : null;
+  const pay = mine ? f.paymentId : old && state.fixShared && old.by === f.by ? old.paymentId : '';
+  const vals = { name, amount: cents, categoryId: f.categoryId, paymentId: pay, ...(shared ? { by: f.by } : {}) };
 
-  if (state.fixEditId) {
-    const x = db.fixed.find(i => i.id === state.fixEditId);
-    if (x) {
-      const valuesChanged = x.name !== name || x.amount !== cents || x.categoryId !== f.categoryId || x.paymentId !== f.paymentId;
-      const scheduleChanged = x.freq !== f.freq || x.anchor !== f.anchor;
-      const monthStart = ym(new Date()) + '-01';
-      const ents = db.entries.filter(e => e.fixedId === x.id && e.date >= monthStart && e.date <= today);
-      const alsoNow = valuesChanged && ents.length && await ask(
-        ents.length === 1
-          ? 'Auch die bereits eingetragene Buchung vom ' + fmtDate(ents[0].date) + ' anpassen?'
-          : 'Auch die ' + ents.length + ' bereits eingetragenen Buchungen aus ' + monthLabel(ym(new Date())) + ' anpassen?',
-        'Ja, anpassen', 'Nein, nur künftige');
-      Object.assign(x, { name, amount: cents, categoryId: f.categoryId, paymentId: f.paymentId });
-      if (scheduleChanged) {
-        // neuer Rhythmus gilt ab heute; Vergangenes wird nicht nachgebucht
-        Object.assign(x, { freq: f.freq, anchor: f.anchor, from: today, start: f.anchor.slice(0, 7), day: Math.min(28, parseInt(f.anchor.slice(8), 10)) });
-      }
-      if (alsoNow) ents.forEach(e => Object.assign(e, { amount: cents, categoryId: f.categoryId, paymentId: f.paymentId, note: name }));
-    }
-    state.fixEditId = null;
+  if (old && state.fixShared === shared) {
+    const valuesChanged = Object.keys(vals).some(k => old[k] !== vals[k]);
+    const scheduleChanged = old.freq !== f.freq || old.anchor !== f.anchor;
+    const monthStart = ym(new Date()) + '-01';
+    const ents = list2('entries', shared).filter(e => e.fixedId === old.id && e.date >= monthStart && e.date <= today);
+    const alsoNow = valuesChanged && ents.length && await ask(
+      ents.length === 1
+        ? 'Auch die bereits eingetragene Buchung vom ' + fmtDate(ents[0].date) + ' anpassen?'
+        : 'Auch die ' + ents.length + ' bereits eingetragenen Buchungen aus ' + monthLabel(ym(new Date())) + ' anpassen?',
+      'Ja, anpassen', 'Nein, nur künftige');
+    Object.assign(old, vals);
+    // neuer Rhythmus gilt ab heute; Vergangenes wird nicht nachgebucht
+    if (scheduleChanged) Object.assign(old, { freq: f.freq, anchor: f.anchor, from: today }, legacy);
+    if (alsoNow) ents.forEach(e => { const { name: note, ...v } = vals; Object.assign(e, v, { note }); });
+  } else if (old) {
+    // zwischen privat und gemeinsam verschoben: gilt für künftige Buchungen, Vergangenes bleibt, wo es ist
+    const box = state.fixShared ? hh : db, done = { ...old.done };
+    box.fixed = box.fixed.filter(x => x !== old);
+    save2(state.fixShared);
+    list2('fixed', shared).push({ id: uid(), ...vals, freq: f.freq, anchor: f.anchor, from: addDays(today, 1), done, ...legacy, ...(shared ? {} : { applied: {} }) });
   } else {
     const back = (f.freq === 'daily' || f.freq === 'weekly') ? 12 : 24;
     const o = new Date(); o.setMonth(o.getMonth() - back);
     const oldest = o.getFullYear() + '-' + pad(o.getMonth() + 1) + '-' + pad(o.getDate());
     if (f.anchor < oldest) return toast('Die erste Buchung darf höchstens ' + back + ' Monate zurückliegen');
-    db.fixed.push({ id: uid(), name, amount: cents, categoryId: f.categoryId, paymentId: f.paymentId,
-      freq: f.freq, anchor: f.anchor, done: {},
-      start: f.anchor.slice(0, 7), day: Math.min(28, parseInt(f.anchor.slice(8), 10)), applied: {} });
+    list2('fixed', shared).push({ id: uid(), ...vals, freq: f.freq, anchor: f.anchor, done: {}, ...legacy, ...(shared ? {} : { applied: {} }) });
   }
+  state.fixEditId = null; state.fixShared = false;
   applyFixed();
-  persist();
+  save2(shared);
   state.fixForm = newFixForm();
   toast('Gespeichert');
   render();
 }
 
 async function deleteFixed() {
-  const x = db.fixed.find(i => i.id === state.fixEditId);
+  const shared = state.fixShared, box = shared ? hh : db;
+  const x = box.fixed.find(i => i.id === state.fixEditId);
   if (!x) return;
   if (!await ask('„' + x.name + '“ löschen?\nBereits eingetragene Buchungen bleiben erhalten, es kommen aber keine neuen dazu.', 'Löschen', 'Abbrechen', true)) return;
-  db.fixed = db.fixed.filter(i => i.id !== x.id);
-  persist();
-  state.fixEditId = null;
+  box.fixed = box.fixed.filter(i => i.id !== x.id);
+  save2(shared);
+  state.fixEditId = null; state.fixShared = false;
   state.fixForm = newFixForm();
   toast('Gelöscht');
   render();
@@ -1539,8 +1938,9 @@ async function deleteFixed() {
 function fixedCard(upd, inc, m) {
   fixFixForm();
   const s = db.settings, f = state.fixForm, editing = !!state.fixEditId;
-  const total = fixedAvg();
-  const due = fixedMonth(m).total;
+  const S = src('all');
+  const total = fixedAvg(S);
+  const due = fixedMonth(m, S).total;
 
   const shareEl = h('div', { class: 'sub' });
   upd.push(() => {
@@ -1548,17 +1948,21 @@ function fixedCard(upd, inc, m) {
     shareEl.textContent = i > 0 && total > 0 ? 'Das entspricht ' + fmtPct(Math.round(total / i * 1000) / 10) + ' % der Einnahmen dieses Monats.' : '';
   });
 
-  const rows = db.fixed.map(x => {
-    const next = nextDue(x);
-    const sub = [nameOf(s.expenseCategories, x.categoryId), nameOf(s.paymentMethods, x.paymentId), rhythmText(x),
-      next ? 'nächste: ' + fmtDate(next) : ''].filter(Boolean).join(' · ');
-    return h('button', { class: 'entry' + (x.id === state.fixEditId ? ' editing' : ''), onclick: () => editFixed(x.id) },
+  const row = (x, shared) => {
+    const next = nextDue(x), off = shared && !activeUids().includes(x.by);
+    const sub = [shared ? 'Gemeinsam' : '', nameOf(catsOf({ scope: shared ? 'shared' : 'own' }), x.categoryId),
+      shared && x.by !== me() ? paidBy(x) : nameOf(s.paymentMethods, x.paymentId), rhythmText(x),
+      off ? 'pausiert: Zahler ist nicht mehr dabei' : next ? 'nächste: ' + fmtDate(next) : '',
+      shared && !off ? 'dein Anteil ' + money(shareOf(x.amount, defaultSplit(), me())) : ''].filter(Boolean).join(' · ');
+    return h('button', { class: 'entry' + (x.id === state.fixEditId ? ' editing' : ''), onclick: () => editFixed(x.id, shared) },
       h('span', { class: 'info' }, h('strong', null, x.name), h('small', { class: 'wrap' }, sub)),
       h('span', { class: 'amt' }, money(x.amount)));
-  });
+  };
+  const rows = db.fixed.map(x => row(x, false)).concat(hhReady() ? hh.fixed.map(x => row(x, true)) : []);
 
   const form = h('div', { id: 'fixform', class: 'sep' },
     h('h2', null, editing ? 'Fixkosten bearbeiten' : 'Neue Fixkosten'),
+    scopeFields(f),
     h('label', null, 'Bezeichnung'),
     h('input', { type: 'text', maxlength: '60', placeholder: 'z. B. Miete', autocomplete: 'off', 'aria-label': 'Bezeichnung',
       value: f.name, oninput: e => { f.name = e.target.value; } }),
@@ -1574,9 +1978,9 @@ function fixedCard(upd, inc, m) {
       ? 'Ändert sich Rhythmus oder Stichtag, gilt das ab heute. Schon gebuchte Termine bleiben, wie sie sind.'
       : 'Liegt das Datum in der Vergangenheit, werden die Buchungen bis heute nachgetragen. Fällt der Tag in einem Monat weg (z. B. der 31.), wird am letzten Tag des Monats gebucht.'),
     h('label', null, 'Kategorie'),
-    selectFor(s.expenseCategories, f.categoryId, v => { f.categoryId = v; }, 'Kategorie'),
-    h('label', null, 'Zahlungsmittel'),
-    selectFor(s.paymentMethods, f.paymentId, v => { f.paymentId = v; }, 'Zahlungsmittel'),
+    selectFor(catsOf(f), f.categoryId, v => { f.categoryId = v; }, 'Kategorie'),
+    payerFields(f),
+    f.by === me() || f.scope === 'own' ? [h('label', null, 'Zahlungsmittel'), selectFor(s.paymentMethods, f.paymentId, v => { f.paymentId = v; }, 'Zahlungsmittel')] : null,
     h('button', { class: 'primary', onclick: saveFixed }, editing ? 'Änderung speichern' : 'Fixkosten hinzufügen'),
     editing && h('div', { class: 'row' },
       h('button', { onclick: cancelFixed }, 'Abbrechen'),
@@ -1586,9 +1990,9 @@ function fixedCard(upd, inc, m) {
     h('h2', null, 'Fixkosten'),
     h('p', { class: 'sub' }, 'Einmal eintragen: Sie werden im gewählten Rhythmus automatisch als Ausgabe gebucht. Einzelne Buchungen kannst du unter „Eintragen“ anpassen.'),
     rows.length ? rows : h('p', { class: 'muted' }, 'Noch keine Fixkosten angelegt.'),
-    rows.length ? h('div', { class: 'total' }, 'Durchschnitt pro Monat: ', h('strong', null, money(total))) : null,
+    rows.length ? h('div', { class: 'total' }, hhReady() ? 'Durchschnitt pro Monat (dein Anteil): ' : 'Durchschnitt pro Monat: ', h('strong', null, money(total))) : null,
     rows.length ? shareEl : null,
-    rows.length && due !== total ? fixedCompare('Fällig in ' + monthLabel(m) + ' (wie in der Auswertung)', due, m) : null,
+    rows.length && due !== total ? fixedCompare('Fällig in ' + monthLabel(m) + ' (wie in der Auswertung)', due, m, S) : null,
     form);
 }
 
@@ -1942,7 +2346,7 @@ function chartRange() {
   if (c.range === 'ytd') return [t.slice(0, 4) + '-01-01', t];
   if (c.range === 'all') {
     const firsts = db.savings.map(x => x.date);
-    if (c.hh) firsts.push(...db.entries.map(x => x.date), ...db.income.filter(r => r.amount).map(r => r.month + '-01'));
+    if (c.hh) firsts.push(...src('all').entries.map(x => x.date), ...db.income.filter(r => r.amount).map(r => r.month + '-01'));
     const f = firsts.sort()[0];
     return [f && f < t ? f : t.slice(0, 7) + '-01', t];
   }
@@ -1996,9 +2400,10 @@ function wealthSeries(periods, acc) {
 }
 
 function householdSeries(periods) {
+  const all = src('all').entries;
   return periods.map(p => ({
     inc: p.months.reduce((a, m) => a + incomeTotal(m), 0),
-    exp: sumAmt(db.entries.filter(e => e.date >= p.start && e.date <= p.end))
+    exp: sumAmt(all.filter(e => e.date >= p.start && e.date <= p.end))
   }));
 }
 
@@ -2232,7 +2637,7 @@ function groupSelect(value, onChange, label) {
 const nameTaken = (list, name, exceptId) => list.some(x => x.id !== exceptId && x.name.toLowerCase() === name.toLowerCase());
 
 function section(title, key, withGroup) {
-  const list = db.settings[key];
+  const shared = key === 'shared', list = shared ? hh.set.categories : db.settings[key];
   const addName = h('input', { type: 'text', maxlength: '40', placeholder: 'Neuer Name', 'aria-label': title + ': neuer Name',
     onkeydown: e => { if (e.key === 'Enter') add(); } });
   const addGroup = withGroup ? groupSelect('Variabel', () => {}, 'Gruppe der neuen Kategorie') : null;
@@ -2244,7 +2649,7 @@ function section(title, key, withGroup) {
     const item = { id: uid(), name };
     if (withGroup) item.group = addGroup.value;
     list.push(item);
-    persist();
+    save2(shared);
     fixForm();
     render();
   }
@@ -2253,41 +2658,238 @@ function section(title, key, withGroup) {
     h('h2', null, title),
     list.length ? list.map(it => h('div', { class: 'item' },
       h('span', { class: 'iname' }, it.name),
-      h('button', { 'aria-label': it.name + ' umbenennen', onclick: () => rename(list, it) }, '✎'),
+      h('button', { 'aria-label': it.name + ' umbenennen', onclick: () => rename(list, it, shared) }, '✎'),
       h('button', { class: 'danger', 'aria-label': it.name + ' löschen', onclick: () => remove(key, it) }, '✕'),
-      withGroup && groupSelect(it.group, v => { it.group = v; persist(); toast('Gespeichert'); }, 'Gruppe von ' + it.name)
+      withGroup && groupSelect(it.group, v => { it.group = v; save2(shared); toast('Gespeichert'); }, 'Gruppe von ' + it.name)
     )) : h('p', { class: 'muted' }, 'Noch nichts angelegt.'),
     h('div', { class: 'add' }, addName, addGroup, h('button', { onclick: add }, 'Hinzufügen'))
   );
 }
 
-async function rename(list, it) {
+async function rename(list, it, shared) {
   const res = await dialog({ title: 'Umbenennen', input: it.name, ok: 'Speichern' });
   if (!res.ok) return;
   const name = res.value.trim();
   if (!name) return toast('Der Name darf nicht leer sein');
   if (nameTaken(list, name, it.id)) return toast('„' + name + '“ gibt es schon');
   it.name = name;
-  persist();
+  save2(shared);
   render();
 }
 
 async function remove(key, it) {
-  const used = db.entries.some(e =>
+  if (key === 'savingsAccounts') return removeAccount(it);
+  const shared = key === 'shared';
+  const used = shared ? hh.entries.concat(hh.fixed).some(e => e.categoryId === it.id) : db.entries.some(e =>
     (key === 'expenseCategories' && e.categoryId === it.id) ||
     (key === 'paymentMethods' && e.paymentId === it.id)) ||
     (key === 'incomeCategories' && db.income.some(r => r.categoryId === it.id)) ||
     (key === 'expenseCategories' && db.fixed.some(f => f.categoryId === it.id)) ||
-    (key === 'paymentMethods' && db.fixed.some(f => f.paymentId === it.id)) ||
-    (key === 'savingsAccounts' && db.savings.some(t => t.accountId === it.id));
+    (key === 'paymentMethods' && db.fixed.concat(hh.entries, hh.fixed).some(f => f.paymentId === it.id && (!f.by || f.by === me())));
   if (used) return toast('„' + it.name + '“ wird verwendet und kann nicht gelöscht werden');
+  if (shared && hh.set.categories.length < 2) return toast('Eine gemeinsame Kategorie muss übrig bleiben');
   if (!await ask('„' + it.name + '“ löschen?', 'Löschen', 'Abbrechen', true)) return;
-  db.settings[key] = db.settings[key].filter(x => x.id !== it.id);
+  if (shared) hh.set.categories = hh.set.categories.filter(x => x.id !== it.id);
+  else db.settings[key] = db.settings[key].filter(x => x.id !== it.id);
   if (key === 'expenseCategories') delete db.budget.categories[it.id];
-  Object.keys(db.settings.defaults).forEach(k => { if (db.settings.defaults[k] === it.id) db.settings.defaults[k] = ''; });
-  persist();
+  if (!shared) Object.keys(db.settings.defaults).forEach(k => { if (db.settings.defaults[k] === it.id) db.settings.defaults[k] = ''; });
+  save2(shared);
   fixForm();
   render();
+}
+
+// Posten unter „Vermögen“: auch mit Buchungen löschbar, dann aber mit zweiter Rückfrage
+async function removeAccount(it) {
+  const n = db.savings.filter(t => t.accountId === it.id).length, bal = svBalances(todayStr())[it.id] || 0;
+  if (!await ask('„' + it.name + '“ löschen?' + (n ? '\nDazu ' + (n === 1 ? 'gehört 1 Buchung' : 'gehören ' + n + ' Buchungen') + ' (aktueller Stand ' + money(bal) + '). Sie werden mitgelöscht und fehlen dann auch in den Diagrammen.' : ''), n ? 'Weiter' : 'Löschen', 'Abbrechen', true)) return;
+  if (n && !await ask('Willst du „' + it.name + '“ wirklich endgültig löschen?\nDas gilt für alle deine Geräte und lässt sich nicht rückgängig machen.', 'Endgültig löschen', 'Abbrechen', true)) return;
+  db.savings = db.savings.filter(t => t.accountId !== it.id);
+  db.settings.savingsAccounts = db.settings.savingsAccounts.filter(x => x.id !== it.id);
+  persist();
+  toast('Gelöscht');
+  render();
+}
+
+/* --- Haushalt gründen, einladen, beitreten, verlassen --- */
+const b64url = u8 => b64(u8).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = t => unb64(t.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - t.length % 4) % 4));
+const sha256 = async u8 => new Uint8Array(await crypto.subtle.digest('SHA-256', u8));
+const rpc = (name, body) => rest('POST', '', body || {}, null, 'rpc/' + name);
+
+// Einladungscode = Zutrittscode (16 Byte, nur als Prüfsumme beim Server) + Haushaltsschlüssel (32 Byte, nie beim Server) + Prüfziffern
+async function makeInvite() {
+  const token = crypto.getRandomValues(new Uint8Array(16)), all = new Uint8Array(52);
+  all.set(token); all.set(unb64(db.hh.key), 16); all.set((await sha256(all.slice(0, 48))).slice(0, 4), 48);
+  const hash = Array.from(await sha256(te.encode(b64url(token))), x => x.toString(16).padStart(2, '0')).join('');
+  await rpc('hh_invite', { p_hash: hash });
+  return 'HB1.' + b64url(all);
+}
+async function parseInvite(code) {
+  const m = String(code).replace(/\s/g, '').match(/HB1\.([A-Za-z0-9_-]{70})(?![A-Za-z0-9_-])/);
+  if (!m) return null;
+  const all = unb64url(m[1]), chk = await sha256(all.slice(0, 48));
+  if (![0, 1, 2, 3].every(i => chk[i] === all[48 + i])) return null;
+  return { token: b64url(all.slice(0, 16)), key: b64(all.slice(16, 48)) };
+}
+
+function hhError(e) {
+  if (e instanceof TypeError) return 'Dafür brauchst du eine Internetverbindung';
+  if (e.status === 404 || /^PGRST20/.test(e.code || '')) return 'In Supabase fehlt noch das Haushalts-Skript (supabase/haushalt.sql). Bitte zuerst einmal ausführen.';
+  return { already_member: 'Du bist schon in einem Haushalt', invalid_invite: 'Der Code ist abgelaufen oder wurde schon benutzt. Lass dir einen neuen geben.',
+    not_owner: 'Das darf nur, wer den Haushalt verwaltet' }[e.message] || 'Das hat nicht geklappt: ' + e.message;
+}
+
+async function askName() {
+  const r = await dialog({ title: 'Dein Name im Haushalt', text: 'So sehen dich die anderen. Der Name wird verschlüsselt gespeichert.', input: '', ok: 'Weiter' });
+  if (!r.ok) return '';
+  const n = r.value.trim().slice(0, 40);
+  if (!n) toast('Bitte einen Namen eingeben');
+  return n;
+}
+const syncToast = () => toast('Der Abgleich klappt gerade nicht. Bitte später noch einmal versuchen.');
+
+// Server kennt mich schon als Mitglied, aber der Schlüssel fehlt (z. B. Abbruch beim Beitritt)
+async function lostMember(e) {
+  if (e.message !== 'already_member' || db.hh) return toast(hhError(e));
+  if (!await ask('Du bist beim Server noch in einem Haushalt eingetragen, aber der Schlüssel dazu fehlt. Diese alte Mitgliedschaft beenden? Danach kannst du neu gründen oder beitreten.', 'Beenden', 'Abbrechen', true)) return;
+  try { await rpc('hh_leave'); toast('Erledigt. Bitte noch einmal versuchen.'); } catch (x) { toast(hhError(x)); }
+}
+
+async function createHousehold() {
+  const name = await askName();
+  if (!name) return;
+  if (!await syncFresh()) return syncToast();
+  if (db.hh) return render();
+  let id;
+  try { id = await rpc('hh_create'); } catch (e) { return lostMember(e); }
+  db.hh = { id, key: b64(crypto.getRandomValues(new Uint8Array(32))), name, joined: Date.now() };
+  checkShared();
+  hh.set = { categories: db.settings.expenseCategories.map(c => ({ id: c.id, name: c.name, group: c.group })), split: {} };
+  if (!hh.set.categories.length) hh.set.categories.push({ id: uid(), name: 'Sonstiges', group: 'Variabel' });
+  hh.members[me()] = { name };
+  hhMeta.initial = true; hhMeta.owner = me(); hhFresh = true;
+  hh = normalizeShared(hh);
+  saveShared(); persist(); render();
+  toast('Haushalt gegründet');
+  sync();
+}
+
+async function joinHousehold() {
+  const r = await dialog({ title: 'Einladung annehmen', text: 'Füge hier den Einladungscode ein, den du bekommen hast.', area: '', ok: 'Weiter' });
+  if (!r.ok) return;
+  const inv = await parseInvite(r.value);
+  if (!inv) return toast('Der Code ist unvollständig. Bitte noch einmal ganz kopieren.');
+  const name = await askName();
+  if (!name) return;
+  if (!await syncFresh()) return syncToast();
+  if (db.hh) return toast('Du bist schon in einem Haushalt');
+  let id;
+  try { id = await rpc('hh_join', { p_token: inv.token }); } catch (e) { return lostMember(e); }
+  db.hh = { id, key: inv.key, name, joined: Date.now() };
+  checkShared(); persist(); render();
+  toast('Du bist dabei. Daten werden geladen …');
+  sync();
+}
+
+async function inviteMember() {
+  let code;
+  try { code = await makeInvite(); } catch (e) { return toast(hhError(e)); }
+  const r = await dialog({ title: 'Einladungscode', text: 'Gib den Code nur der Person, die du einladen willst, am besten persönlich oder über einen verschlüsselten Messenger. Er enthält den Schlüssel zu den gemeinsamen Daten, gilt 24 Stunden und nur einmal. Die Person braucht einen eigenen Login (in Supabase anlegen).', area: code, ok: 'Kopieren', cancel: 'Schließen' });
+  if (r.ok) try { await navigator.clipboard.writeText(code); toast('Code kopiert'); } catch (e) { toast('Kopieren nicht möglich – bitte den Text von Hand markieren'); }
+}
+
+// Eigenen Anteil als private Ausgaben übernehmen, damit frühere Auswertungen stimmen
+function keepShares() {
+  const cats = hh.set ? hh.set.categories : [];
+  hh.entries.forEach(e => {
+    const v = shareOf(e.amount, e.split, me()), id = 'hs-' + e.id;
+    if (!v || db.entries.some(x => x.id === id)) return;
+    const cid = mapCat(e.categoryId), sc = cats.find(c => c.id === e.categoryId);
+    if (sc && !db.settings.expenseCategories.some(c => c.id === cid)) db.settings.expenseCategories.push({ id: sc.id, name: sc.name, group: sc.group });
+    db.entries.push({ id, created: e.created || Date.now(), amount: v, categoryId: cid, paymentId: e.by === me() ? e.paymentId : '', date: e.date,
+      note: [e.note, '(gemeinsam)'].filter(Boolean).join(' ') });
+  });
+}
+function dropHousehold() {
+  delete db.hh;
+  hhGone = false; state.scope = 'all';
+  if (state.editShared) { state.editId = null; state.editShared = false; }
+  if (state.fixShared) { state.fixEditId = null; state.fixShared = false; }
+  state.form = newForm(); state.fixForm = newFixForm();
+  clearShared(); persist(); render(); sync();
+}
+const askKeep = () => ask('Deinen Anteil an den bisherigen gemeinsamen Ausgaben als private Ausgaben behalten? Dann stimmen deine früheren Auswertungen weiterhin.', 'Behalten', 'Nicht behalten');
+
+async function leaveHousehold() {
+  const alone = activeUids().length < 2;
+  if (!await ask(alone ? 'Haushalt auflösen?\nDu bist allein, deshalb werden alle gemeinsamen Daten gelöscht.' : 'Haushalt verlassen?\nDie gemeinsamen Daten bleiben bei den anderen und verschwinden von deinen Geräten. Offene Beträge solltest du vorher ausgleichen.', 'Weiter', 'Abbrechen', true)) return;
+  const keep = hh.entries.length ? await askKeep() : false;
+  if (!await ask(alone ? 'Willst du den Haushalt wirklich endgültig auflösen?' : 'Willst du den Haushalt wirklich verlassen?', alone ? 'Endgültig auflösen' : 'Verlassen', 'Abbrechen', true)) return;
+  if (!await syncFresh()) return syncToast();
+  if (!db.hh) return;
+  const self = hh.members[me()];
+  if (!alone && self) { self.left = Date.now(); persistShared(); }
+  const undo = () => { if (self && hh.members[me()]) { delete hh.members[me()].left; persistShared(); } };
+  if (!await syncFresh()) { undo(); return syncToast(); }
+  try { await rpc('hh_leave'); } catch (e) { undo(); return toast(hhError(e)); }
+  if (keep) keepShares();
+  dropHousehold();
+  toast(alone ? 'Haushalt aufgelöst' : 'Haushalt verlassen');
+}
+
+async function removeMember(u) {
+  if (!await ask('„' + hh.members[u].name + '“ aus dem Haushalt entfernen?\nDie Person sieht danach keine neuen gemeinsamen Daten mehr. Bisherige Ausgaben und die Abrechnung bleiben erhalten.', 'Entfernen', 'Abbrechen', true)) return;
+  try { await rpc('hh_remove', { p_user: u }); } catch (e) { return toast(hhError(e)); }
+  if (hh.members[u]) hh.members[u].left = Date.now();
+  persistShared(); render();
+}
+
+function householdCard() {
+  const card = h('div', { class: 'card', id: 'household' }, h('h2', null, 'Gemeinsamer Haushalt'));
+  if (!db.hh) {
+    card.append(h('p', { class: 'sub' }, 'Teile Ausgaben und Fixkosten mit anderen. Deine privaten Einträge, Einnahmen und dein Vermögen bleiben nur für dich sichtbar.'),
+      h('div', { class: 'row' }, h('button', { onclick: createHousehold }, 'Haushalt gründen'), h('button', { onclick: joinHousehold }, 'Einladung annehmen')),
+      h('p', { class: 'sub' }, 'Beim Gründen werden deine Ausgabenkategorien als Startliste für alle übernommen (nur die Namen).'));
+    return card;
+  }
+  if (hhGone) {
+    card.append(h('p', null, 'Du gehörst nicht mehr zu diesem Haushalt.'), h('div', { class: 'row' }, h('button', { class: 'danger', onclick: async () => {
+      if (!await ask('Gemeinsame Daten von deinen Geräten entfernen?', 'Entfernen', 'Abbrechen', true)) return;
+      if (hh.entries.length && await askKeep()) keepShares();
+      dropHousehold();
+    } }, 'Entfernen')));
+    return card;
+  }
+  if (!hhReady()) { card.append(h('p', { class: 'muted' }, 'Gemeinsame Daten werden geladen …')); return card; }
+  const act = activeUids(), owner = hhMeta.owner === me(), std = defaultSplit(), sum = Object.values(std).reduce((a, v) => a + v, 0);
+  card.append(h('h2', { class: 'subh' }, 'Personen und Aufteilung'));
+  const pct = u => Math.round((std[u] || 0) / sum * 1000) / 10;
+  const inputs = {};
+  act.forEach(u => {
+    if (act.length > 1) inputs[u] = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', 'aria-label': 'Anteil von ' + hh.members[u].name + ' in Prozent', value: fmtPct(pct(u)) });
+    card.append(h('div', { class: 'grp' },
+      h('div', { class: 'gl' }, h('strong', null, personLabel(u)), h('span', { class: 'sub' }, u === hhMeta.owner ? 'verwaltet den Haushalt' : ''),
+        owner && u !== me() ? h('button', { class: 'danger', style: 'margin-top:6px;align-self:flex-start', onclick: () => removeMember(u) }, 'Entfernen') : null),
+      inputs[u] ? h('div', { class: 'pctbox' }, inputs[u], h('span', null, '%')) : null));
+  });
+  if (act.length > 1) card.append(h('div', { class: 'row' }, h('button', { onclick: () => {
+    const v = {};
+    for (const u of act) { v[u] = parsePercent(inputs[u].value); if (Number.isNaN(v[u])) return toast('Bitte Zahlen zwischen 0 und 100 eingeben'); }
+    if (Math.abs(Object.values(v).reduce((a, x) => a + x, 0) - 100) > 0.11) return toast('Zusammen müssen es 100 % sein');
+    hh.set.split = normSplit(v);
+    persistShared(); toast('Aufteilung gespeichert'); render();
+  } }, 'Aufteilung speichern')), h('p', { class: 'sub' }, 'Gilt für neue gemeinsame Ausgaben. Schon eingetragene behalten ihre Aufteilung.'));
+  card.append(h('div', { class: 'row' },
+    owner && h('button', { onclick: inviteMember }, 'Person einladen'),
+    h('button', { onclick: async () => {
+      const r = await dialog({ title: 'Dein Name im Haushalt', input: db.hh.name, ok: 'Speichern' });
+      const n = r.ok ? r.value.trim().slice(0, 40) : '';
+      if (!n) return;
+      db.hh.name = n; hh.members[me()] = { name: n };
+      persist(); persistShared(); render();
+    } }, 'Namen ändern'),
+    h('button', { class: 'danger', onclick: leaveHousehold }, act.length > 1 ? 'Haushalt verlassen' : 'Haushalt auflösen')));
+  return card;
 }
 
 /* Standardwerte für neue Einträge und Fixkosten */
@@ -2322,7 +2924,7 @@ function defaultsCard() {
 }
 
 /* Datensicherung */
-const exportJson = () => JSON.stringify(db, null, 2);
+const exportJson = () => JSON.stringify({ ...db, hh: undefined, haushalt: db.hh && hh.set ? hh : undefined }, null, 2);
 
 function exportFile() {
   try {
@@ -2350,8 +2952,20 @@ async function importText(text) {
   if (!valid(d)) return toast('Das ist keine gültige Sicherung');
   const n = d.entries.length;
   if (!await ask('Alle aktuellen Daten durch die Sicherung ersetzen?\nDas gilt für alle deine Geräte.\n(' + n + (n === 1 ? ' Ausgabe' : ' Ausgaben') + ' in der Sicherung)', 'Ersetzen', 'Abbrechen', true)) return;
+  const access = db.hh, back = hhReady() && d.haushalt ? normalizeShared(d.haushalt) : null;
+  delete d.hh;
   db = normalize(d);
-  state.editId = null; state.fixEditId = null; state.svEditId = null; state.accEdit = null;
+  if (access) db.hh = access;
+  if (back) {   // Gemeinsames nie ersetzen, nur Fehlendes auf Wunsch ergänzen
+    const miss = ['entries', 'fixed', 'pays'].map(k => [k, back[k].filter(x => !hh[k].some(y => y.id === x.id))]);
+    const cnt = miss.reduce((a, [, l]) => a + l.length, 0);
+    if (cnt && await ask('Die Sicherung enthält ' + cnt + ' gemeinsame Einträge, die im Haushalt fehlen. Für alle wieder hinzufügen?', 'Hinzufügen', 'Nicht hinzufügen')) {
+      miss.forEach(([k, l]) => hh[k].push(...l));
+      back.set && back.set.categories.forEach(c => { if (!hh.set.categories.some(x => x.id === c.id)) hh.set.categories.push(c); });
+      persistShared();
+    }
+  }
+  state.editId = null; state.editShared = false; state.fixShared = false; state.fixEditId = null; state.svEditId = null; state.accEdit = null;
   state.form = newForm(); state.fixForm = newFixForm(); state.svForm = newSvForm();
   persist();
   render();
@@ -2421,7 +3035,9 @@ function accountCard() {
 
 function viewSettings() {
   return h('div', null,
-    section('Ausgabenkategorien', 'expenseCategories', true),
+    householdCard(),
+    hhReady() ? section('Gemeinsame Kategorien', 'shared', true) : null,
+    section(hhReady() ? 'Meine Ausgabenkategorien' : 'Ausgabenkategorien', 'expenseCategories', true),
     section('Einnahmenkategorien', 'incomeCategories', false),
     section('Zahlungsmittel', 'paymentMethods', false),
     section('Posten für „Vermögen“', 'savingsAccounts', false),
@@ -2561,13 +3177,13 @@ async function useKeys(k) {
 }
 
 function enterReady() {
-  phase = 'ready';
+  phase = 'ready'; hhFresh = false;
   const st = LS.get('state');
   base = LS.get('base') || {};
   syncMeta = LS.get('sync') || { lastPull: 0, initial: false };
   confirmed = !!syncMeta.initial;
   loaded = false;
-  if (confirmed && st && valid(st)) { db = normalize(st); loaded = true; }
+  if (confirmed && st && valid(st)) { db = normalize(st); loaded = true; loadShared(); }
   else { base = {}; syncMeta = { lastPull: 0, initial: false }; confirmed = false; }   // sicher neu laden
   state.form = newForm(); state.fixForm = newFixForm(); state.svForm = newSvForm(); state.svEditId = null; state.accEdit = null;
   render();
