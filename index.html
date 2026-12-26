@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- Nur das eigene Skript (Prüfsumme) und nur Verbindungen zu Supabase. Nach Änderungen am Skript: node tests/csp.js -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-E5gI/fbEJ0dY6s8aQbBr6EkXInT8YSkhq+Mqr8eHbLY='; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src https://ondctebdgckyhrvwwaxa.supabase.co; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Csa0EaqA0lfaPu3Q78V+Ylq3RS7gnlaTUWmZc30xRJ4='; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src https://ondctebdgckyhrvwwaxa.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f6f5c">
@@ -79,7 +79,8 @@ button.entry.editing{background:var(--soft)}
 .item .iname{overflow-wrap:anywhere}
 .item button{width:48px;padding:0}
 .item select{grid-column:1/-1;height:44px}
-.item.two{display:flex;flex-wrap:wrap}.item.two .iname{flex:1 1 calc(100% - 120px)}.item.two select{flex:1 1 40%;width:auto}
+.item.two{display:flex;flex-wrap:wrap}.item.two .iname{flex:1 1 calc(100% - 120px)}.tag{display:inline-block;padding:1px 8px;border-radius:9px;background:var(--soft);color:var(--green);font-size:13px}
+.item.two select{flex:1 1 40%;width:auto}
 .seg.need{margin:8px 0 0}.seg.need button{font-size:1rem}.needbar>.c-save,.dot.c-save{background:var(--fxtotal)}.seg.need button.n-fun[aria-pressed=true]{background:var(--hint);color:var(--text)}
 .needbar{display:flex;gap:2px;height:14px;border-radius:7px;overflow:hidden;margin:10px 0 8px;background:var(--track)}.needbar>i{min-width:3px}
 .needbar>.c-need,.dot.c-need{background:var(--green)}.needbar>.c-fun,.dot.c-fun{background:var(--amber)}
@@ -216,7 +217,7 @@ nav button.active{color:var(--green);font-weight:700}
 const KEY = 'haushaltsbuch.v1';
 const GROUPS = ['Fixkosten', 'Variabel', 'Sparen'];
 const DEFAULT_PCT = { Fixkosten: 50, Variabel: 30, Sparen: 20 };
-const APP_VERSION = 7;   // Datenformat dieser Version; ältere Versionen gleichen dann nicht mehr ab
+const APP_VERSION = 8;   // Datenformat dieser Version; ältere Versionen gleichen dann nicht mehr ab
 const FREQS = { daily: 'täglich', weekly: 'wöchentlich', monthly: 'monatlich', quarterly: 'vierteljährlich', halfyear: 'halbjährlich', yearly: 'jährlich' };
 const FREQ_MONTHS = { monthly: 1, quarterly: 3, halfyear: 6, yearly: 12 };
 const PER_MONTH = { daily: 365 / 12, weekly: 52 / 12, monthly: 1, quarterly: 1 / 3, halfyear: 1 / 6, yearly: 1 / 12 };
@@ -237,7 +238,7 @@ function defaults() {
   const ex = (name, group) => ({ id: uid(), name, group });
   const nm = name => ({ id: uid(), name });
   return {
-    version: 7,
+    version: 8,
     settings: {
       expenseCategories: [
         ex('Lebensmittel', 'Variabel'), ex('Restaurant & Café', 'Variabel'),
@@ -299,7 +300,7 @@ function normFixed(f) {
 function normalize(d) {
   delete d.haushalt;                       // steht nur in Sicherungsdateien
   if (!validHH(d.hh)) delete d.hh;
-  d.version = 7;
+  d.version = 8;
   d.settings.expenseCategories.forEach(c => { if (!GROUPS.includes(c.group)) c.group = 'Variabel'; if (!isNeed(c.need)) delete c.need; });
   d.entries = d.entries.filter(validEntry).map(e => {
     const x = { id: ID_OK.test(e.id) ? e.id : uid(), amount: e.amount, categoryId: String(e.categoryId || ''),
@@ -914,7 +915,9 @@ const SHARED = {
       if (hh.set) hh.set.split = {};
       changed = true;
     }
+    const cats = pullCats();
     saveShared();
+    if (cats) { persist(); changed = true; }
     const start = !hhFresh;
     hhFresh = true;
     if (start) applyFixed();
@@ -968,19 +971,44 @@ function splitText(split) {
   return us.map(u => (u === me() ? 'du' : personLabel(u)) + ' ' + fmtPct(Math.round(split[u] / sum * 1000) / 10) + ' %').join(', ');
 }
 
-// Gemeinsame Kategorien den eigenen zuordnen (gleiche Id oder gleicher Name)
-function mapCat(id) {
-  const own = db.settings.expenseCategories;
-  if (own.some(c => c.id === id)) return id;
-  const sc = hh.set.categories.find(c => c.id === id);
-  const o = sc && own.find(c => c.name.toLowerCase() === sc.name.toLowerCase());
+/* Eine Kategorienliste für alles: settings.expenseCategories. Was der Haushalt nutzt, gibt es zusätzlich in
+   hh.set.categories; dort steht der gültige Stand. Zuordnung über gleiche Id, sonst link (gemerkte Id), sonst Name. */
+function ownCat(sc) {
+  const own = db.settings.expenseCategories, live = id => hh.set.categories.some(c => c.id === id);
+  return own.find(c => c.id === sc.id) || own.find(c => c.link === sc.id && !live(c.id)) ||
+    own.find(c => !live(c.id) && !live(c.link) && c.name.toLowerCase() === sc.name.toLowerCase());
+}
+const sharedCat = o => hhReady() && o ? hh.set.categories.find(sc => ownCat(sc) === o) || null : null;
+function mapCat(id) {   // gemeinsame Id -> eigene
+  if (db.settings.expenseCategories.some(c => c.id === id)) return id;
+  const sc = hh.set.categories.find(c => c.id === id), o = sc && ownCat(sc);
   return o ? o.id : id;
 }
-function toSharedCat(id) {
-  const cs = hh.set.categories, own = db.settings.expenseCategories.find(c => c.id === id);
-  const x = cs.find(c => c.id === id) || (own && cs.find(c => c.name.toLowerCase() === own.name.toLowerCase())) || cs[0];
-  return x ? x.id : '';
+function toSharedCat(id) {   // eigene Id -> gemeinsame
+  const sc = sharedCat(db.settings.expenseCategories.find(c => c.id === id));
+  return sc ? sc.id : id;
 }
+// Eine bisher private Kategorie wird für etwas Gemeinsames benutzt: ab jetzt kennt sie der ganze Haushalt
+function shareCat(id) {
+  const o = db.settings.expenseCategories.find(c => c.id === id);
+  if (!o || sharedCat(o)) return;
+  hh.set.categories.push({ id: o.id, name: o.name, group: o.group, ...(isNeed(o.need) ? { need: o.need } : {}) });
+  o.link = o.id;
+}
+// Nach jedem Abgleich: gemeinsame Kategorien in die eigene Liste übernehmen
+function pullCats() {
+  if (!hh.set) return false;
+  const own = db.settings.expenseCategories, before = stable(own);
+  hh.set.categories.forEach(sc => {
+    let o = ownCat(sc);
+    if (!o) { o = { id: sc.id }; own.push(o); }
+    else if (o.link !== sc.id && !isNeed(sc.need) && isNeed(o.need)) sc.need = o.need;   // erste Zuordnung: eigene Wahl nicht verlieren
+    Object.assign(o, { name: sc.name, group: sc.group, need: sc.need, link: sc.id });
+    if (!isNeed(o.need)) delete o.need;
+  });
+  return stable(own) !== before;
+}
+
 
 /* Was gezählt wird: own = nur private Ausgaben · shared = gemeinsame in voller Höhe · all = private plus eigener Anteil */
 function src(scope) {
@@ -1244,19 +1272,17 @@ function newForm(prev) {
 function fixForm() {
   const s = db.settings, f = state.form;
   fixScope(f);
-  const cats = catsOf(f);
+  const cats = db.settings.expenseCategories;
   if (!cats.some(c => c.id === f.categoryId)) f.categoryId = cats[0] ? cats[0].id : '';
   if (!s.paymentMethods.some(p => p.id === f.paymentId)) f.paymentId = s.paymentMethods[0] ? s.paymentMethods[0].id : '';
 }
 // Formular „Nur ich“ oder „Gemeinsam“
-const catsOf = f => f.scope === 'shared' ? hh.set.categories : db.settings.expenseCategories;
 function fixScope(f) {
   if (f.scope !== 'shared' || !hhReady()) f.scope = 'own';
   if (!f.by || (f.scope === 'shared' && !hh.members[f.by])) f.by = me();
 }
 function setScope(f, scope) {
   if (f.scope === scope) return;
-  f.categoryId = scope === 'shared' ? toSharedCat(f.categoryId) : mapCat(f.categoryId);
   f.scope = scope;
   render();
 }
@@ -1267,16 +1293,16 @@ function scopeFields(f) {
 }
 // Notwendig/Spaß: vorausgewählt nach Kategorie, per Tipp änderbar. Gespeichert wird nur eine Abweichung.
 function catAndNeed(f) {
-  const cur = () => needOf(f, catsOf(f));
+  const cur = () => needOf(f, db.settings.expenseCategories);
   const btn = {};
   const show = () => Object.keys(btn).forEach(k => btn[k].setAttribute('aria-pressed', cur() === k ? 'true' : 'false'));
   Object.keys(NEEDS).forEach(k => { btn[k] = h('button', { type: 'button', class: 'n-' + k, onclick: () => { f.need = k; show(); } }, NEEDS[k]); });
   show();
   return [h('label', null, 'Kategorie'),
-    selectFor(catsOf(f), f.categoryId, v => { f.categoryId = v; show(); }, 'Kategorie'),
+    selectFor(db.settings.expenseCategories, f.categoryId, v => { f.categoryId = v; show(); }, 'Kategorie'),
     h('div', { class: 'seg need', role: 'group', 'aria-label': 'Notwendig, Spaß oder Sparen' }, Object.values(btn))];
 }
-const needToSave = f => isNeed(f.need) && f.need !== catNeed(catsOf(f).find(c => c.id === f.categoryId)) ? f.need : undefined;
+const needToSave = f => isNeed(f.need) && f.need !== catNeed(db.settings.expenseCategories.find(c => c.id === f.categoryId)) ? f.need : undefined;
 function payerFields(f) {
   if (f.scope !== 'shared') return null;
   const us = activeUids();
@@ -1411,6 +1437,8 @@ function saveEntry() {
   const old = state.editId ? list2('entries', state.editShared).find(x => x.id === state.editId) : null;
   if (old && state.editShared && !shared && old.by !== me()) return toast('Das hat jemand anderes bezahlt und kann deshalb nicht privat werden');
   if (shared) {
+    shareCat(f.categoryId);
+    data.categoryId = toSharedCat(f.categoryId);
     data.by = f.by;
     if (!mine && !(old && old.by === f.by)) data.paymentId = '';
     if (f.split !== 'keep' || !state.editShared) data.split = hh.members[f.split] ? { [f.split]: 1 } : defaultSplit();
@@ -1428,7 +1456,7 @@ function saveEntry() {
   state.editId = null; state.editShared = false;
   save2(shared);
   state.month = f.date.slice(0, 7);
-  state.form = newForm(shared ? { ...f, categoryId: mapCat(f.categoryId) } : f);
+  state.form = newForm(f);
   toast(shared ? 'Gemeinsam gespeichert' : 'Gespeichert');
   render();
 }
@@ -1439,7 +1467,7 @@ function editEntry(id, shared) {
   if (!e) return;
   state.editId = id; state.editShared = shared;
   const nf = newForm(e);
-  state.form = { ...nf, need: e.need, categoryId: e.categoryId, paymentId: e.paymentId || nf.paymentId, amount: centsToStr(e.amount), note: e.note || '', date: e.date,
+  state.form = { ...nf, need: e.need, categoryId: shared ? mapCat(e.categoryId) : e.categoryId, paymentId: e.paymentId || nf.paymentId, amount: centsToStr(e.amount), note: e.note || '', date: e.date,
     scope: shared ? 'shared' : 'own', by: shared ? e.by : me(), split: shared ? 'keep' : 'std' };
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1906,7 +1934,7 @@ function fixedCompare(label, value, m, S) {
 function fixFixForm() {
   const s = db.settings, f = state.fixForm;
   fixScope(f);
-  if (!catsOf(f).some(c => c.id === f.categoryId)) f.categoryId = f.scope === 'shared' ? toSharedCat(newFixForm().categoryId) : newFixForm().categoryId;
+  if (!db.settings.expenseCategories.some(c => c.id === f.categoryId)) f.categoryId = newFixForm().categoryId;
   if (!s.paymentMethods.some(p => p.id === f.paymentId)) f.paymentId = newFixForm().paymentId;
   if (!FREQS[f.freq]) f.freq = 'monthly';
   if (state.fixEditId && !list2('fixed', state.fixShared).some(x => x.id === state.fixEditId)) { state.fixEditId = null; state.fixForm = newFixForm(); }
@@ -1917,7 +1945,7 @@ function editFixed(id, shared) {
   const x = list2('fixed', shared).find(i => i.id === id);
   if (!x) return;
   state.fixEditId = id; state.fixShared = shared;
-  state.fixForm = { name: x.name, amount: centsToStr(x.amount), need: x.need, categoryId: x.categoryId, paymentId: x.paymentId, freq: x.freq, anchor: x.anchor,
+  state.fixForm = { name: x.name, amount: centsToStr(x.amount), need: x.need, categoryId: shared ? mapCat(x.categoryId) : x.categoryId, paymentId: x.paymentId, freq: x.freq, anchor: x.anchor,
     scope: shared ? 'shared' : 'own', by: shared ? x.by : me() };
   render();
   const el = document.getElementById('fixform');
@@ -1943,7 +1971,7 @@ async function saveFixed() {
   const legacy = shared ? {} : { start: f.anchor.slice(0, 7), day: Math.min(28, parseInt(f.anchor.slice(8), 10)) };
   const old = state.fixEditId ? list2('fixed', state.fixShared).find(i => i.id === state.fixEditId) : null;
   const pay = mine ? f.paymentId : old && state.fixShared && old.by === f.by ? old.paymentId : '';
-  const vals = { name, amount: cents, need: needToSave(f), categoryId: f.categoryId, paymentId: pay, ...(shared ? { by: f.by } : {}) };
+  const vals = { name, amount: cents, need: needToSave(f), categoryId: shared ? toSharedCat(f.categoryId) : f.categoryId, paymentId: pay, ...(shared ? { by: f.by } : {}) };
 
   if (old && state.fixShared === shared) {
     const valuesChanged = Object.keys(vals).some(k => old[k] !== vals[k]);
@@ -1972,6 +2000,7 @@ async function saveFixed() {
     if (f.anchor < oldest) return toast('Die erste Buchung darf höchstens ' + back + ' Monate zurückliegen');
     list2('fixed', shared).push({ id: uid(), ...vals, freq: f.freq, anchor: f.anchor, done: {}, ...legacy, ...(shared ? {} : { applied: {} }) });
   }
+  if (shared) { shareCat(f.categoryId); persist(); }
   state.fixEditId = null; state.fixShared = false;
   applyFixed();
   save2(shared);
@@ -2008,7 +2037,7 @@ function fixedCard(upd, inc, m) {
 
   const row = (x, shared) => {
     const next = nextDue(x), off = shared && !activeUids().includes(x.by);
-    const sub = [shared ? 'Gemeinsam' : '', nameOf(catsOf({ scope: shared ? 'shared' : 'own' }), x.categoryId),
+    const sub = [shared ? 'Gemeinsam' : '', nameOf(shared ? hh.set.categories : s.expenseCategories, x.categoryId),
       shared && x.by !== me() ? paidBy(x) : nameOf(s.paymentMethods, x.paymentId), rhythmText(x),
       off ? 'pausiert: Zahler ist nicht mehr dabei' : next ? 'nächste: ' + fmtDate(next) : '',
       shared && !off ? 'dein Anteil ' + money(shareOf(x.amount, defaultSplit(), me())) : ''].filter(Boolean).join(' · ');
@@ -2694,7 +2723,14 @@ function groupSelect(value, onChange, label) {
 const nameTaken = (list, name, exceptId) => list.some(x => x.id !== exceptId && x.name.toLowerCase() === name.toLowerCase());
 
 function section(title, key, withGroup) {
-  const shared = key === 'shared', list = shared ? hh.set.categories : db.settings[key];
+  const list = db.settings[key];
+  // Änderungen an einer gemeinsamen Kategorie gelten auch für den Haushalt
+  const set = (it, v) => {
+    const sc = withGroup && sharedCat(it);
+    Object.assign(it, v);
+    if (sc) { Object.assign(sc, v); persistShared(); }
+    persist(); fixForm(); toast('Gespeichert'); render();
+  };
   const addName = h('input', { type: 'text', maxlength: '40', placeholder: 'Neuer Name', 'aria-label': title + ': neuer Name',
     onkeydown: e => { if (e.key === 'Enter') add(); } });
   const addGroup = withGroup ? groupSelect('Variabel', () => {}, 'Gruppe der neuen Kategorie') : null;
@@ -2706,55 +2742,51 @@ function section(title, key, withGroup) {
     const item = { id: uid(), name };
     if (withGroup) item.group = addGroup.value;
     list.push(item);
-    save2(shared);
+    persist();
     fixForm();
     render();
   }
 
   return h('div', { class: 'card' },
     h('h2', null, title),
-    withGroup ? h('p', { class: 'sub' }, '„Notwendig“, „Spaß“ oder „Sparen“ gilt als Vorauswahl und für alle Ausgaben der Kategorie, bei denen du nichts anderes gewählt hast.') : null,
+    withGroup ? h('p', { class: 'sub' }, '„Notwendig“, „Spaß“ oder „Sparen“ gilt als Vorauswahl und für alle Ausgaben der Kategorie, bei denen du nichts anderes gewählt hast.' + (hhReady() ? ' Die Liste gilt für den ganzen Haushalt. Kategorien mit „nur ich“ sehen die anderen erst, wenn du sie für etwas Gemeinsames benutzt.' : '')) : null,
     list.length ? list.map(it => h('div', { class: 'item' + (withGroup ? ' two' : '') },
-      h('span', { class: 'iname' }, it.name),
-      h('button', { 'aria-label': it.name + ' umbenennen', onclick: () => rename(list, it, shared) }, '✎'),
+      h('span', { class: 'iname' }, it.name, withGroup && hhReady() && !sharedCat(it) ? [' ', h('small', { class: 'tag' }, 'nur ich')] : null),
+      h('button', { 'aria-label': it.name + ' umbenennen', onclick: () => rename(list, it, set) }, '✎'),
       h('button', { class: 'danger', 'aria-label': it.name + ' löschen', onclick: () => remove(key, it) }, '✕'),
-      withGroup && groupSelect(it.group, v => { it.group = v; save2(shared); toast('Gespeichert'); render(); }, 'Gruppe von ' + it.name),
-      withGroup && h('select', { 'aria-label': 'Notwendig, Spaß oder Sparen: ' + it.name, value: catNeed(it), onchange: e => { it.need = e.target.value; save2(shared); fixForm(); toast('Gespeichert'); } },
+      withGroup && groupSelect(it.group, v => set(it, { group: v }), 'Gruppe von ' + it.name),
+      withGroup && h('select', { 'aria-label': 'Notwendig, Spaß oder Sparen: ' + it.name, value: catNeed(it), onchange: e => set(it, { need: e.target.value }) },
         Object.keys(NEEDS).map(k => h('option', { value: k }, NEEDS[k])))
     )) : h('p', { class: 'muted' }, 'Noch nichts angelegt.'),
     h('div', { class: 'add' }, addName, addGroup, h('button', { onclick: add }, 'Hinzufügen'))
   );
 }
 
-async function rename(list, it, shared) {
+async function rename(list, it, set) {
   const res = await dialog({ title: 'Umbenennen', input: it.name, ok: 'Speichern' });
   if (!res.ok) return;
   const name = res.value.trim();
   if (!name) return toast('Der Name darf nicht leer sein');
   if (nameTaken(list, name, it.id)) return toast('„' + name + '“ gibt es schon');
-  if (it.group) it.need = catNeed(it);   // Umbenennen soll die Einordnung nicht ändern
-  it.name = name;
-  save2(shared);
-  render();
+  set(it, it.group ? { name, need: catNeed(it) } : { name });   // Umbenennen soll die Einordnung nicht ändern
 }
 
 async function remove(key, it) {
   if (key === 'savingsAccounts') return removeAccount(it);
-  const shared = key === 'shared';
-  const used = shared ? hh.entries.concat(hh.fixed).some(e => e.categoryId === it.id) : db.entries.some(e =>
+  const sc = key === 'expenseCategories' ? sharedCat(it) : null;
+  const used = (sc && hh.entries.concat(hh.fixed).some(e => e.categoryId === sc.id)) || db.entries.some(e =>
     (key === 'expenseCategories' && e.categoryId === it.id) ||
     (key === 'paymentMethods' && e.paymentId === it.id)) ||
     (key === 'incomeCategories' && db.income.some(r => r.categoryId === it.id)) ||
     (key === 'expenseCategories' && db.fixed.some(f => f.categoryId === it.id)) ||
     (key === 'paymentMethods' && db.fixed.concat(hh.entries, hh.fixed).some(f => f.paymentId === it.id && (!f.by || f.by === me())));
   if (used) return toast('„' + it.name + '“ wird verwendet und kann nicht gelöscht werden');
-  if (shared && hh.set.categories.length < 2) return toast('Eine gemeinsame Kategorie muss übrig bleiben');
-  if (!await ask('„' + it.name + '“ löschen?', 'Löschen', 'Abbrechen', true)) return;
-  if (shared) hh.set.categories = hh.set.categories.filter(x => x.id !== it.id);
-  else db.settings[key] = db.settings[key].filter(x => x.id !== it.id);
+  if (!await ask('„' + it.name + '“ ' + (sc ? 'im gemeinsamen Haushalt ' : '') + 'löschen?', 'Löschen', 'Abbrechen', true)) return;
+  if (sc) { hh.set.categories = hh.set.categories.filter(x => x.id !== sc.id); persistShared(); }
+  db.settings[key] = db.settings[key].filter(x => x.id !== it.id);
   if (key === 'expenseCategories') delete db.budget.categories[it.id];
-  if (!shared) Object.keys(db.settings.defaults).forEach(k => { if (db.settings.defaults[k] === it.id) db.settings.defaults[k] = ''; });
-  save2(shared);
+  Object.keys(db.settings.defaults).forEach(k => { if (db.settings.defaults[k] === it.id) db.settings.defaults[k] = ''; });
+  persist();
   fixForm();
   render();
 }
@@ -2830,6 +2862,7 @@ async function createHousehold() {
   hh.members[me()] = { name };
   hhMeta.initial = true; hhMeta.owner = me(); hhFresh = true;
   hh = normalizeShared(hh);
+  pullCats();
   saveShared(); persist(); render();
   toast('Haushalt gegründet');
   sync();
@@ -2910,7 +2943,7 @@ function householdCard() {
   if (!db.hh) {
     card.append(h('p', { class: 'sub' }, 'Teile Ausgaben und Fixkosten mit anderen. Deine privaten Einträge, Einnahmen und dein Vermögen bleiben nur für dich sichtbar.'),
       h('div', { class: 'row' }, h('button', { onclick: createHousehold }, 'Haushalt gründen'), h('button', { onclick: joinHousehold }, 'Einladung annehmen')),
-      h('p', { class: 'sub' }, 'Beim Gründen werden deine Ausgabenkategorien als Startliste für alle übernommen (nur die Namen).'));
+      h('p', { class: 'sub' }, 'Beim Gründen werden deine Ausgabenkategorien als Startliste für alle übernommen (Namen und Einordnung, keine Beträge).'));
     return card;
   }
   if (hhGone) {
@@ -3097,8 +3130,7 @@ function accountCard() {
 function viewSettings() {
   return h('div', null,
     householdCard(),
-    hhReady() ? section('Gemeinsame Kategorien', 'shared', true) : null,
-    section(hhReady() ? 'Meine Ausgabenkategorien' : 'Ausgabenkategorien', 'expenseCategories', true),
+    section('Ausgabenkategorien', 'expenseCategories', true),
     section('Einnahmenkategorien', 'incomeCategories', false),
     section('Zahlungsmittel', 'paymentMethods', false),
     section('Posten für „Vermögen“', 'savingsAccounts', false),
