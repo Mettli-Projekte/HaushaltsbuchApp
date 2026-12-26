@@ -86,11 +86,24 @@ async function book(p, amt, cat, o = {}) {
   await A.click('button:has-text("Fixkosten hinzufügen")');
   ok((await state(A)).entries.find(x => x.note === 'Streaming').need === 'fun', 'Fixkosten geben ihre Einordnung an die Buchung weiter');
   await tab(A, 'settings');
-  await A.selectOption('select[aria-label="Notwendig oder Spaß: Freizeit"] >> nth=-1', 'need');
+  await A.selectOption('select[aria-label="Notwendig, Spaß oder Sparen: Freizeit"] >> nth=-1', 'need');
   await tab(A, 'report'); t = await card(A);
   ok(/Spaß \(verzichtbar\)15,00 €/.test(t), 'Kategorie umgestellt: alle ihre Ausgaben zählen neu');
-  await tab(A, 'settings'); await A.selectOption('select[aria-label="Notwendig oder Spaß: Freizeit"] >> nth=-1', 'fun');
+  await tab(A, 'settings'); await A.selectOption('select[aria-label="Notwendig, Spaß oder Sparen: Freizeit"] >> nth=-1', 'fun');
   await A.locator('.seg button, .card').first().waitFor();
+
+  console.log('Sparen als dritter Teil');
+  await tab(A, 'report'); const c0 = await card(A);
+  await book(A, '125', 'Sparen', { note: 'ETF' });
+  await tab(A, 'enter'); await A.selectOption('select[aria-label="Kategorie"]', { label: 'Sparen' });
+  ok(await pressed(A) === 'Sparen' && !('need' in (await state(A)).entries.find(x => x.note === 'ETF')), 'Kategorie der Gruppe Sparen wählt „Sparen“ vor');
+  await tab(A, 'report'); t = await card(A);
+  ok(!c0.includes('Sparen') && /Notwendig70,00 €/.test(t) && /Spaß \(verzichtbar\)55,00 €/.test(t) && /Sparen125,00 €50 %/.test(t), 'Sparen steht getrennt und zählt nicht als notwendig; ohne Sparen keine leere Zeile');
+  const pc = [...t.matchAll(/(\d+) % der Ausgaben/g)].map(x => +x[1]);
+  ok(pc.length === 3 && pc.reduce((a, b) => a + b) === 100, 'Prozente ergeben 100: ' + pc.join(' + '));
+  await tab(A, 'settings'); const g = A.locator('select[aria-label="Gruppe von Gesundheit"]').last(), sel = A.locator('select[aria-label="Notwendig, Spaß oder Sparen: Gesundheit"]').last();
+  await g.selectOption('Sparen'); const v1 = await sel.inputValue(); await g.selectOption('Variabel');
+  ok(v1 === 'save' && await sel.inputValue() === 'need', 'Einordnung folgt der Gruppe der Kategorie');
 
   console.log('Haushalt und zweites Gerät');
   await A.click('button:has-text("Person einladen")'); const code = await A.locator('.dlg textarea').inputValue(); await dlg(A, 'Schließen');

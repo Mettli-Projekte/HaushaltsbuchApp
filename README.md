@@ -12,7 +12,7 @@ Die App selbst liegt im Zweig `gh-pages` und wird von dort über GitHub Pages ve
 - **Eintragen:** Ausgaben mit Betrag, Kategorie, Zahlungsmittel, Datum und Notiz; bearbeiten und löschen.
 - **Auswertung (Monat oder Jahr):**
   - Einnahmen, Ausgaben, Saldo – auch inklusive noch geplanter Fixkosten
-  - Notwendig oder Spaß: welcher Teil der Ausgaben verzichtbar wäre (Vorauswahl je Kategorie, pro Ausgabe änderbar)
+  - Notwendig, Spaß oder Sparen: welcher Teil der Ausgaben verzichtbar wäre (Vorauswahl je Kategorie, pro Ausgabe änderbar)
   - Kreditkartensumme zum Abgleich mit der Abrechnung
   - Fixkosten im Monat bzw. Jahr: bereits abgebucht und gesamt, mit Vergleich zum Monatsdurchschnitt
   - nach Zahlungsmittel, Budget und Kategorie – jede Zeile aufklappbar mit allen einzelnen Ausgaben

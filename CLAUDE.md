@@ -17,8 +17,8 @@ Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Wind
   im Namen), nach Zahlungsmittel, Budgetbalken nach Gruppen und Kategorien,
   Karte "Fixkosten im Monat" (zwei Balken: bereits abgebucht vs. Monatssumme,
   aufklappbare Einzelposten).
-- Notwendig/Spaß: Feld need ('need'|'fun') an Ausgabe, Fixkosten und Kategorie. Nur Abweichungen speichern:
-  Ausgabe ohne need folgt der Kategorie, Kategorie ohne need ihrem Namen (catNeed, FUN_NAME). Auswertung: needCard().
+- Notwendig/Spaß/Sparen: Feld need ('need'|'fun'|'save') an Ausgabe, Fixkosten und Kategorie. Nur Abweichungen speichern:
+  Ausgabe ohne need folgt der Kategorie, Kategorie ohne need ihrer Gruppe (Sparen) bzw. ihrem Namen (catNeed, FUN_NAME). Auswertung: needCard().
 - Budget: Einnahmen pro Monat (neuer Monat übernimmt letzten), Fixkosten,
   Gruppen-Prozente (Fixkosten/Variabel/Sparen), manuelle Budgets pro Kategorie.
 - Fixkosten mit Rhythmus daily/weekly/monthly/quarterly/halfyear/yearly, Feld anchor
@@ -62,9 +62,9 @@ Haushaltsbuch als installierbare Web-App (PWA) für Android-Handy, iPad und Wind
   gewinnt, sonst Server; hochladen per Upsert (merge-duplicates) in 200er-Blöcken.
   Erster Abgleich startet mit leerem lokalen Stand. Unterschiede in settings, die nur aus
   normalize() stammen, zählen nicht als lokale Änderung (sameAsBase).
-- APP_VERSION = 6; settings.minApp schützt vor Abgleich mit veralteter Version.
+- APP_VERSION = 7; settings.minApp schützt vor Abgleich mit veralteter Version.
 - Service Worker: network-first, nur eigene Dateien. Bei jedem Release CACHE in sw.js
-  hochzählen (aktuell haushaltsbuch-v12); Seite lädt bei neuem SW automatisch neu,
+  hochzählen (aktuell haushaltsbuch-v13); Seite lädt bei neuem SW automatisch neu,
   aber nie während einer Eingabe.
 
 ## Sicherheit
