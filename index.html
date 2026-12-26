@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- Nur das eigene Skript (Prüfsumme) und nur Verbindungen zu Supabase. Nach Änderungen am Skript: node tests/csp.js -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-mXjmX6n4O9h1S4yRx/VLgle2/89XYh+eXjJkKY7WZ5I='; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src https://ondctebdgckyhrvwwaxa.supabase.co; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-IsLOevgTGEslEXMJCce4UXnmsYfJuJcu0LDIE+V5azU='; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src https://ondctebdgckyhrvwwaxa.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f6f5c">
@@ -79,6 +79,10 @@ button.entry.editing{background:var(--soft)}
 .item .iname{overflow-wrap:anywhere}
 .item button{width:48px;padding:0}
 .item select{grid-column:1/-1;height:44px}
+.item.two{display:flex;flex-wrap:wrap}.item.two .iname{flex:1 1 calc(100% - 120px)}.item.two select{flex:1 1 40%;width:auto}
+.seg.need{margin:8px 0 0}.seg.need button.n-fun[aria-pressed=true]{background:var(--hint);color:var(--text)}
+.needbar{display:flex;gap:2px;height:14px;border-radius:7px;overflow:hidden;margin:10px 0 8px;background:var(--track)}.needbar>i{min-width:3px}
+.needbar>.c-need,.dot.c-need{background:var(--green)}.needbar>.c-fun,.dot.c-fun{background:var(--amber)}
 .add{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:12px}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;text-align:center;margin-top:6px}
 .kpi small{display:block;color:var(--muted);font-size:13px}
@@ -212,7 +216,7 @@ nav button.active{color:var(--green);font-weight:700}
 const KEY = 'haushaltsbuch.v1';
 const GROUPS = ['Fixkosten', 'Variabel', 'Sparen'];
 const DEFAULT_PCT = { Fixkosten: 50, Variabel: 30, Sparen: 20 };
-const APP_VERSION = 5;   // Datenformat dieser Version; ältere Versionen gleichen dann nicht mehr ab
+const APP_VERSION = 6;   // Datenformat dieser Version; ältere Versionen gleichen dann nicht mehr ab
 const FREQS = { daily: 'täglich', weekly: 'wöchentlich', monthly: 'monatlich', quarterly: 'vierteljährlich', halfyear: 'halbjährlich', yearly: 'jährlich' };
 const FREQ_MONTHS = { monthly: 1, quarterly: 3, halfyear: 6, yearly: 12 };
 const PER_MONTH = { daily: 365 / 12, weekly: 52 / 12, monthly: 1, quarterly: 1 / 3, halfyear: 1 / 6, yearly: 1 / 12 };
@@ -233,7 +237,7 @@ function defaults() {
   const ex = (name, group) => ({ id: uid(), name, group });
   const nm = name => ({ id: uid(), name });
   return {
-    version: 5,
+    version: 6,
     settings: {
       expenseCategories: [
         ex('Lebensmittel', 'Variabel'), ex('Restaurant & Café', 'Variabel'),
@@ -264,6 +268,14 @@ function valid(d) {
     incomeOk && (d.fixed === undefined || Array.isArray(d.fixed)) && (d.savings === undefined || Array.isArray(d.savings)));
 }
 
+/* Notwendig oder Spaß: need = 'need' | 'fun'. Steht nur dort, wo selbst gewählt; sonst gilt die Kategorie,
+   und ohne Angabe bei der Kategorie ihr Name (Freizeit, Restaurant … = Spaß, alles andere notwendig). */
+const NEEDS = { need: 'Notwendig', fun: 'Spaß' };
+const isNeed = x => x === 'need' || x === 'fun';
+const FUN_NAME = /restaurant|caf[eé]|freizeit|hobb|spa(ß|ss)|urlaub|reise|kino|konzert|streaming|ausgeh|party|feiern|spiele|gaming|bar\b|kneipe|shopping|s(ü|ue)(ß|ss)igkeit|luxus|vergn(ü|ue)gen/i;
+const catNeed = c => !c ? 'need' : isNeed(c.need) ? c.need : FUN_NAME.test(c.name) ? 'fun' : 'need';
+const needOf = (x, cats) => isNeed(x.need) ? x.need : catNeed(cats.find(c => c.id === x.categoryId));
+
 function normFixed(f) {
   // ältere Fixkosten (nur monatlich: Startmonat + Tag) werden umgestellt
   const legacyDay = Math.min(28, Math.max(1, parseInt(f.day, 10) || 1));
@@ -279,6 +291,7 @@ function normFixed(f) {
     freq: FREQS[f.freq] ? f.freq : 'monthly', anchor, done,
     start: anchor.slice(0, 7), day: Math.min(28, parseInt(anchor.slice(8), 10)), applied };   // start/day/applied: für ältere Versionen
   if (isDate(f.from)) x.from = f.from;
+  if (isNeed(f.need)) x.need = f.need;
   return x;
 }
 
@@ -286,13 +299,14 @@ function normFixed(f) {
 function normalize(d) {
   delete d.haushalt;                       // steht nur in Sicherungsdateien
   if (!validHH(d.hh)) delete d.hh;
-  d.version = 5;
-  d.settings.expenseCategories.forEach(c => { if (!GROUPS.includes(c.group)) c.group = 'Variabel'; });
+  d.version = 6;
+  d.settings.expenseCategories.forEach(c => { if (!GROUPS.includes(c.group)) c.group = 'Variabel'; if (!isNeed(c.need)) delete c.need; });
   d.entries = d.entries.filter(validEntry).map(e => {
     const x = { id: ID_OK.test(e.id) ? e.id : uid(), amount: e.amount, categoryId: String(e.categoryId || ''),
       paymentId: String(e.paymentId || ''), date: e.date, note: typeof e.note === 'string' ? e.note : '' };
     if (Number.isFinite(e.created)) x.created = e.created;
     if (typeof e.fixedId === 'string') x.fixedId = e.fixedId;
+    if (isNeed(e.need)) x.need = e.need;
     return x;
   });
   if (!Array.isArray(d.income)) d.income = [];
@@ -805,7 +819,7 @@ function normalizeShared(d) {
   const x = isObj(d) ? d : {}, out = emptyShared(), arr = a => Array.isArray(a) ? a.filter(isObj) : [];
   if (isObj(x.set)) {
     out.set = { split: normSplit(x.set.split), categories: arr(x.set.categories).filter(c => goodId(c.id) && text(c.name, 40).trim())
-      .map(c => ({ id: c.id, name: text(c.name, 40), group: GROUPS.includes(c.group) ? c.group : 'Variabel' })) };
+      .map(c => ({ id: c.id, name: text(c.name, 40), group: GROUPS.includes(c.group) ? c.group : 'Variabel', ...(isNeed(c.need) ? { need: c.need } : {}) })) };
   }
   if (isObj(x.members)) Object.keys(x.members).filter(isUid).forEach(u => {
     const m = x.members[u];
@@ -819,6 +833,7 @@ function normalizeShared(d) {
     if (!Object.keys(n.split).length) n.split = { [e.by]: 1 };
     if (Number.isFinite(e.created)) n.created = e.created;
     if (goodId(e.fixedId)) n.fixedId = e.fixedId;
+    if (isNeed(e.need)) n.need = e.need;
     return n;
   });
   out.fixed = arr(x.fixed).filter(f => goodId(f.id) && text(f.name, 60).trim() && goodAmount(f.amount) && realDate(f.anchor) && isUid(f.by) &&
@@ -888,7 +903,9 @@ async function deriveShared(keyB64) {
 const SHARED = {
   path: 'shared_items', filter: () => '&household_id=eq.' + hhMeta.id, conflict: 'household_id,id', owner: () => ({ household_id: hhMeta.id }),
   keys: () => hhKeys, rids: hhRids, base: () => hhBase, meta: () => hhMeta, docs: () => toDocsH(hh), settings: 'hset',
-  same: (id, ls, bs) => ls === bs, alive: () => !!db.hh && db.hh.id === hhKeysFor, saveBase: () => LS.set('hhbase', hhBase),
+  // Nur die höhere App-Version (minApp) nach einem Update ist keine eigene Änderung
+  same: (id, ls, bs) => ls === bs || (id === 'hset' && ls !== null && bs !== null && stable({ ...JSON.parse(ls), minApp: 0 }) === stable({ ...JSON.parse(bs), minApp: 0 })),
+  alive: () => !!db.hh && db.hh.id === hhKeysFor, saveBase: () => LS.set('hhbase', hhBase),
   merged(local, changed, first) {
     if (changed) hh = fromDocsH(local);
     const m = hh.members[me()];
@@ -971,11 +988,11 @@ function src(scope) {
   if (!hhReady() || scope === 'own') return { scope: 'own', entries: db.entries, fixed: db.fixed, cats: own };
   const act = f => !!hh.members[f.by] && !hh.members[f.by].left;
   if (scope === 'shared') {
-    return { scope, cats: hh.set.categories, entries: hh.entries.map(e => ({ ...e, shared: true, full: e.amount })),
+    return { scope, cats: hh.set.categories, entries: hh.entries.map(e => ({ ...e, need: needOf(e, hh.set.categories), shared: true, full: e.amount })),
       fixed: hh.fixed.filter(act).map(f => ({ ...f, shared: true, full: f.amount })) };
   }
   const uid = me(), std = defaultSplit();
-  const mine = (x, split) => ({ ...x, shared: true, full: x.amount, amount: shareOf(x.amount, split, uid), categoryId: mapCat(x.categoryId) });
+  const mine = (x, split) => ({ ...x, need: needOf(x, hh.set.categories), shared: true, full: x.amount, amount: shareOf(x.amount, split, uid), categoryId: mapCat(x.categoryId) });
   return { scope: 'all', cats: own.concat(hh.set.categories.filter(c => mapCat(c.id) === c.id && !own.some(o => o.id === c.id))),
     entries: db.entries.concat(hh.entries.map(e => mine(e, e.split)).filter(e => e.amount > 0)),
     fixed: db.fixed.concat(hh.fixed.filter(act).map(f => mine(f, std)).filter(f => f.amount > 0)) };
@@ -1194,7 +1211,7 @@ function bookFixed(fixed, entries, extra) {
       const id = 'fx-' + f.id + '-' + dt;
       if (!entries.some(e => e.id === id || (e.fixedId === f.id && e.date === dt))) {
         entries.push({ id, created: Date.now(), amount: f.amount, categoryId: f.categoryId,
-          paymentId: f.paymentId, date: dt, note: f.name, fixedId: f.id, ...(extra ? extra(f) : {}) });
+          paymentId: f.paymentId, date: dt, note: f.name, fixedId: f.id, ...(isNeed(f.need) ? { need: f.need } : {}), ...(extra ? extra(f) : {}) });
       }
       f.done[dt] = true;
       if (f.applied && f.freq === 'monthly') f.applied[dt.slice(0, 7)] = true;   // für ältere App-Versionen
@@ -1248,6 +1265,18 @@ function scopeFields(f) {
   const b = (k, label) => h('button', { type: 'button', 'aria-pressed': f.scope === k ? 'true' : 'false', onclick: () => setScope(f, k) }, label);
   return h('div', { class: 'seg', role: 'group', 'aria-label': 'Für wen' }, b('own', 'Nur ich'), b('shared', 'Gemeinsam'));
 }
+// Notwendig/Spaß: vorausgewählt nach Kategorie, per Tipp änderbar. Gespeichert wird nur eine Abweichung.
+function catAndNeed(f) {
+  const cur = () => needOf(f, catsOf(f));
+  const btn = {};
+  const show = () => Object.keys(btn).forEach(k => btn[k].setAttribute('aria-pressed', cur() === k ? 'true' : 'false'));
+  Object.keys(NEEDS).forEach(k => { btn[k] = h('button', { type: 'button', class: 'n-' + k, onclick: () => { f.need = k; show(); } }, NEEDS[k]); });
+  show();
+  return [h('label', null, 'Kategorie'),
+    selectFor(catsOf(f), f.categoryId, v => { f.categoryId = v; show(); }, 'Kategorie'),
+    h('div', { class: 'seg need', role: 'group', 'aria-label': 'Notwendig oder Spaß' }, btn.need, btn.fun)];
+}
+const needToSave = f => isNeed(f.need) && f.need !== catNeed(catsOf(f).find(c => c.id === f.categoryId)) ? f.need : undefined;
 function payerFields(f) {
   if (f.scope !== 'shared') return null;
   const us = activeUids();
@@ -1322,8 +1351,7 @@ function viewEnter() {
     h('label', null, 'Betrag (€)'),
     h('input', { class: 'amount', type: 'text', inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off',
       'aria-label': 'Betrag in Euro', value: f.amount, oninput: e => { f.amount = e.target.value; } }),
-    h('label', null, 'Kategorie'),
-    selectFor(catsOf(f), f.categoryId, v => { f.categoryId = v; }, 'Kategorie'),
+    catAndNeed(f),
     payerFields(f),
     f.by === me() || f.scope === 'own' ? [h('label', null, 'Zahlungsmittel'), selectFor(s.paymentMethods, f.paymentId, v => { f.paymentId = v; }, 'Zahlungsmittel')] : null,
     f.scope === 'shared' && splitField(f),
@@ -1361,7 +1389,7 @@ function splitField(f) {
 // Unterzeile eines Eintrags; bei gemeinsamen mit Zahler und eigenem Anteil
 function entrySub(e, share) {
   const pay = e.shared && e.by !== me() ? paidBy(e) : nameOf(db.settings.paymentMethods, e.paymentId);
-  return [e.shared ? 'Gemeinsam' : '', pay, fmtDate(e.date), e.fixedId ? 'Fixkosten' : '', e.note, share].filter(Boolean).join(' · ');
+  return [e.shared ? 'Gemeinsam' : '', pay, fmtDate(e.date), e.fixedId ? 'Fixkosten' : '', needOf(e, db.settings.expenseCategories) === 'fun' ? 'Spaß' : '', e.note, share].filter(Boolean).join(' · ');
 }
 const catName = e => nameOf(e.shared && hh.set ? hh.set.categories.concat(db.settings.expenseCategories) : db.settings.expenseCategories, e.categoryId);
 
@@ -1378,7 +1406,7 @@ function saveEntry() {
   if (!(cents > 0)) return toast('Bitte einen gültigen Betrag eingeben, z. B. 12,50');
   if (!f.categoryId || (mine && !f.paymentId)) return toast('Bitte Kategorie und Zahlungsmittel wählen');
   if (!isDate(f.date)) return toast('Bitte ein Datum wählen');
-  const data = { amount: cents, categoryId: f.categoryId, date: f.date, note: f.note.trim() };
+  const data = { amount: cents, categoryId: f.categoryId, need: needToSave(f), date: f.date, note: f.note.trim() };
   if (mine) data.paymentId = f.paymentId;
   const old = state.editId ? list2('entries', state.editShared).find(x => x.id === state.editId) : null;
   if (old && state.editShared && !shared && old.by !== me()) return toast('Das hat jemand anderes bezahlt und kann deshalb nicht privat werden');
@@ -1411,7 +1439,7 @@ function editEntry(id, shared) {
   if (!e) return;
   state.editId = id; state.editShared = shared;
   const nf = newForm(e);
-  state.form = { ...nf, categoryId: e.categoryId, paymentId: e.paymentId || nf.paymentId, amount: centsToStr(e.amount), note: e.note || '', date: e.date,
+  state.form = { ...nf, need: e.need, categoryId: e.categoryId, paymentId: e.paymentId || nf.paymentId, amount: centsToStr(e.amount), note: e.note || '', date: e.date,
     scope: shared ? 'shared' : 'own', by: shared ? e.by : me(), split: shared ? 'keep' : 'std' };
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1577,6 +1605,28 @@ function payCard(ents, scope, S) {
       : h('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Zeitraum.'));
 }
 
+// Was war notwendig, worauf ließe sich verzichten?
+function needCard(ents, scope, S, months) {
+  const lists = { need: [], fun: [] }, total = sumAmt(ents);
+  ents.forEach(e => lists[needOf(e, S.cats)].push(e));
+  const pct = k => total ? Math.round(sumAmt(lists[k]) / total * 100) : 0;
+  const top = k => {   // die größten Kategorien
+    const by = {};
+    lists[k].forEach(e => { by[e.categoryId] = (by[e.categoryId] || 0) + e.amount; });
+    return Object.keys(by).sort((a, b) => by[b] - by[a]).slice(0, 3).map(id => nameOf(S.cats, id) + ' ' + money(by[id])).join(', ');
+  };
+  const pFun = pct('fun'), share = { need: total ? 100 - pFun : 0, fun: pFun };
+  return h('div', { class: 'card', id: 'needcard' },
+    h('h2', null, 'Notwendig oder Spaß?'),
+    ents.length ? [
+      h('div', { class: 'needbar', role: 'img', 'aria-label': 'Notwendig ' + share.need + ' %, Spaß ' + share.fun + ' %' },
+        Object.keys(NEEDS).filter(k => lists[k].length).map(k => h('i', { class: 'c-' + k, style: 'flex:' + sumAmt(lists[k]) + ' 1 0' }))),
+      Object.keys(NEEDS).map(k => drop(scope + 'need-' + k, [
+        sline([h('i', { class: 'dot c-' + k }), NEEDS[k] + (k === 'fun' ? ' (verzichtbar)' : '')], money(sumAmt(lists[k]))),
+        h('div', { class: 'sub' }, share[k] + ' % der Ausgaben' + (months ? ' · Ø ' + money(Math.round(sumAmt(lists[k]) / months)) + ' pro Monat' : '')),
+        lists[k].length ? h('div', { class: 'sub' }, top(k)) : null], lists[k]))]
+      : h('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Zeitraum.'));
+}
 function catCard(ents, scope, S, months) {
   const by = {}, spent = sumAmt(ents);
   ents.forEach(e => { (by[e.categoryId] || (by[e.categoryId] = [])).push(e); });
@@ -1700,6 +1750,7 @@ function viewReport() {
       list.length ? drop('m-cc-' + p.id, h('strong', null, 'Einzelne Buchungen (' + list.length + ')'), list) : null));
   });
 
+  wrap.append(needCard(ents, 'm-', S));
   wrap.append(fixedReportCard(m, S));
   wrap.append(payCard(ents, 'm-', S));
   if (!sh) wrap.append(budgetCard(ents, 'm-', S, inc, g => groupBudget(g, inc), c => catBudget(c, inc)));
@@ -1716,7 +1767,7 @@ function viewYear() {
   const rows = months.map(m => {
     const inc = sh ? 0 : incomeTotal(m), list = ents.filter(e => e.date.slice(0, 7) === m);
     const fm = fixedMonth(m, S);
-    return { m, inc, exp: sumAmt(list), planned: m >= cur ? fm.planned : 0, fm };
+    return { m, inc, exp: sumAmt(list), fun: sumAmt(list.filter(e => needOf(e, S.cats) === 'fun')), planned: m >= cur ? fm.planned : 0, fm };
   });
   const inc = rows.reduce((a, r) => a + r.inc, 0), spent = sumAmt(ents), planned = rows.reduce((a, r) => a + r.planned, 0);
   const saldo = inc - spent;
@@ -1735,6 +1786,7 @@ function viewYear() {
     planned > 0 ? plannedBlock(inc, spent, planned, 'Inkl. noch geplanter Fixkosten bis Jahresende', sh) : null));
 
   // Monate
+  const nMonths = Y < new Date().getFullYear() ? 12 : Y > new Date().getFullYear() ? 12 : new Date().getMonth() + 1;
   const maxV = Math.max(1, ...rows.map(r => Math.max(r.inc, r.exp + r.planned)));
   wrap.append(h('div', { class: 'card' },
     h('h2', null, 'Monate'),
@@ -1749,9 +1801,11 @@ function viewYear() {
           sh ? h('span', null, r.exp ? money(r.exp) : '–') : h('span', { class: sal < 0 ? 'neg' : (r.inc || r.exp ? 'pos' : 'muted') }, r.inc || r.exp ? signed(sal) : '–')),
         sh ? null : h('span', { class: 'mbar in', role: 'img', 'aria-label': 'Einnahmen ' + money(r.inc) }, bi),
         h('span', { class: 'mbar out', role: 'img', 'aria-label': 'Ausgaben ' + money(r.exp) }, be),
-        h('small', null, (sh ? 'Ausgaben ' : 'Ein ' + money(r.inc) + ' · Aus ') + money(r.exp) + (r.planned ? ' · geplant ' + money(r.planned) : '')));
+        h('small', null, (sh ? 'Ausgaben ' : 'Ein ' + money(r.inc) + ' · Aus ') + money(r.exp) + (r.fun ? ' · davon Spaß ' + money(r.fun) : '') + (r.planned ? ' · geplant ' + money(r.planned) : '')));
     }),
     sh ? null : h('div', { class: 'legend' }, h('span', null, h('i', { class: 'dot c-in' }), 'Einnahmen'), h('span', null, h('i', { class: 'dot c-out' }), 'Ausgaben'))));
+
+  wrap.append(needCard(ents, 'y-', S, nMonths));
 
   // Fixkosten im Jahr
   const fx = new Map();
@@ -1788,7 +1842,6 @@ function viewYear() {
   const sumOver = f => rows.reduce((a, r) => a + f(r.inc), 0);
   if (!sh) wrap.append(budgetCard(ents, 'y-', S, inc, g => sumOver(i => groupBudget(g, i)),
     c => db.budget.categories[c.id] ? sumOver(i => catBudget(c, i)) : null));
-  const nMonths = Y < new Date().getFullYear() ? 12 : Y > new Date().getFullYear() ? 12 : new Date().getMonth() + 1;
   wrap.append(catCard(ents, 'y-', S, nMonths));
   return wrap;
 }
@@ -1859,7 +1912,7 @@ function editFixed(id, shared) {
   const x = list2('fixed', shared).find(i => i.id === id);
   if (!x) return;
   state.fixEditId = id; state.fixShared = shared;
-  state.fixForm = { name: x.name, amount: centsToStr(x.amount), categoryId: x.categoryId, paymentId: x.paymentId, freq: x.freq, anchor: x.anchor,
+  state.fixForm = { name: x.name, amount: centsToStr(x.amount), need: x.need, categoryId: x.categoryId, paymentId: x.paymentId, freq: x.freq, anchor: x.anchor,
     scope: shared ? 'shared' : 'own', by: shared ? x.by : me() };
   render();
   const el = document.getElementById('fixform');
@@ -1885,7 +1938,7 @@ async function saveFixed() {
   const legacy = shared ? {} : { start: f.anchor.slice(0, 7), day: Math.min(28, parseInt(f.anchor.slice(8), 10)) };
   const old = state.fixEditId ? list2('fixed', state.fixShared).find(i => i.id === state.fixEditId) : null;
   const pay = mine ? f.paymentId : old && state.fixShared && old.by === f.by ? old.paymentId : '';
-  const vals = { name, amount: cents, categoryId: f.categoryId, paymentId: pay, ...(shared ? { by: f.by } : {}) };
+  const vals = { name, amount: cents, need: needToSave(f), categoryId: f.categoryId, paymentId: pay, ...(shared ? { by: f.by } : {}) };
 
   if (old && state.fixShared === shared) {
     const valuesChanged = Object.keys(vals).some(k => old[k] !== vals[k]);
@@ -1977,8 +2030,7 @@ function fixedCard(upd, inc, m) {
     h('p', { class: 'sub' }, editing
       ? 'Ändert sich Rhythmus oder Stichtag, gilt das ab heute. Schon gebuchte Termine bleiben, wie sie sind.'
       : 'Liegt das Datum in der Vergangenheit, werden die Buchungen bis heute nachgetragen. Fällt der Tag in einem Monat weg (z. B. der 31.), wird am letzten Tag des Monats gebucht.'),
-    h('label', null, 'Kategorie'),
-    selectFor(catsOf(f), f.categoryId, v => { f.categoryId = v; }, 'Kategorie'),
+    catAndNeed(f),
     payerFields(f),
     f.by === me() || f.scope === 'own' ? [h('label', null, 'Zahlungsmittel'), selectFor(s.paymentMethods, f.paymentId, v => { f.paymentId = v; }, 'Zahlungsmittel')] : null,
     h('button', { class: 'primary', onclick: saveFixed }, editing ? 'Änderung speichern' : 'Fixkosten hinzufügen'),
@@ -2656,11 +2708,14 @@ function section(title, key, withGroup) {
 
   return h('div', { class: 'card' },
     h('h2', null, title),
-    list.length ? list.map(it => h('div', { class: 'item' },
+    withGroup ? h('p', { class: 'sub' }, '„Notwendig“ oder „Spaß“ gilt als Vorauswahl und für alle Ausgaben der Kategorie, bei denen du nichts anderes gewählt hast.') : null,
+    list.length ? list.map(it => h('div', { class: 'item' + (withGroup ? ' two' : '') },
       h('span', { class: 'iname' }, it.name),
       h('button', { 'aria-label': it.name + ' umbenennen', onclick: () => rename(list, it, shared) }, '✎'),
       h('button', { class: 'danger', 'aria-label': it.name + ' löschen', onclick: () => remove(key, it) }, '✕'),
-      withGroup && groupSelect(it.group, v => { it.group = v; save2(shared); toast('Gespeichert'); }, 'Gruppe von ' + it.name)
+      withGroup && groupSelect(it.group, v => { it.group = v; save2(shared); toast('Gespeichert'); }, 'Gruppe von ' + it.name),
+      withGroup && h('select', { 'aria-label': 'Notwendig oder Spaß: ' + it.name, value: catNeed(it), onchange: e => { it.need = e.target.value; save2(shared); fixForm(); toast('Gespeichert'); } },
+        Object.keys(NEEDS).map(k => h('option', { value: k }, NEEDS[k])))
     )) : h('p', { class: 'muted' }, 'Noch nichts angelegt.'),
     h('div', { class: 'add' }, addName, addGroup, h('button', { onclick: add }, 'Hinzufügen'))
   );
@@ -2672,6 +2727,7 @@ async function rename(list, it, shared) {
   const name = res.value.trim();
   if (!name) return toast('Der Name darf nicht leer sein');
   if (nameTaken(list, name, it.id)) return toast('„' + name + '“ gibt es schon');
+  if (it.group) it.need = catNeed(it);   // Umbenennen soll die Einordnung nicht ändern
   it.name = name;
   save2(shared);
   render();
@@ -2764,7 +2820,7 @@ async function createHousehold() {
   try { id = await rpc('hh_create'); } catch (e) { return lostMember(e); }
   db.hh = { id, key: b64(crypto.getRandomValues(new Uint8Array(32))), name, joined: Date.now() };
   checkShared();
-  hh.set = { categories: db.settings.expenseCategories.map(c => ({ id: c.id, name: c.name, group: c.group })), split: {} };
+  hh.set = { categories: db.settings.expenseCategories.map(c => ({ id: c.id, name: c.name, group: c.group, need: c.need })), split: {} };
   if (!hh.set.categories.length) hh.set.categories.push({ id: uid(), name: 'Sonstiges', group: 'Variabel' });
   hh.members[me()] = { name };
   hhMeta.initial = true; hhMeta.owner = me(); hhFresh = true;
@@ -2805,8 +2861,8 @@ function keepShares() {
     const v = shareOf(e.amount, e.split, me()), id = 'hs-' + e.id;
     if (!v || db.entries.some(x => x.id === id)) return;
     const cid = mapCat(e.categoryId), sc = cats.find(c => c.id === e.categoryId);
-    if (sc && !db.settings.expenseCategories.some(c => c.id === cid)) db.settings.expenseCategories.push({ id: sc.id, name: sc.name, group: sc.group });
-    db.entries.push({ id, created: e.created || Date.now(), amount: v, categoryId: cid, paymentId: e.by === me() ? e.paymentId : '', date: e.date,
+    if (sc && !db.settings.expenseCategories.some(c => c.id === cid)) db.settings.expenseCategories.push({ id: sc.id, name: sc.name, group: sc.group, need: sc.need });
+    db.entries.push({ id, need: needOf(e, cats), created: e.created || Date.now(), amount: v, categoryId: cid, paymentId: e.by === me() ? e.paymentId : '', date: e.date,
       note: [e.note, '(gemeinsam)'].filter(Boolean).join(' ') });
   });
 }
