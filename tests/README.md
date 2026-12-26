@@ -23,3 +23,9 @@ Gemeinsamer Haushalt (zwei Personen, zweites Gerät, Fremde) und Datenbank-Skrip
 node tests/household.js <Ordner mit gh-pages> [Ordner für Screenshots]
 bash tests/sql.sh
 ```
+
+Notwendig/Spaß (inkl. Update von der alten Version):
+
+```bash
+node tests/need.js <Ordner mit gh-pages> <alte index.html> [Ordner für Screenshots]
+```

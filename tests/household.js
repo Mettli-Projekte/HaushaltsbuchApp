@@ -70,7 +70,7 @@ const settleText = async p => norm(await p.locator('#settle').textContent());
 
   console.log('Gründen und einladen');
   await book(A, '10', 'privat-A'); await book(B, '7', 'privat-B');
-  ok(await A.locator('.seg').count() === 0, 'ohne Haushalt sieht alles aus wie bisher');
+  ok(await A.locator('.seg:not(.need)').count() === 0, 'ohne Haushalt sieht alles aus wie bisher');
   await tab(A, 'settings'); await A.click('button:has-text("Haushalt gründen")'); await dlg(A, 'Weiter', 'Anna');
   await A.waitForSelector('button:has-text("Person einladen")'); await settle(A);
   await A.click('button:has-text("Person einladen")');
