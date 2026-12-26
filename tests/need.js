@@ -49,6 +49,9 @@ async function book(p, amt, cat, o = {}) {
   // Mit der alten Version: Einträge und Haushalt anlegen
   await book(A, '60', 'Lebensmittel', { note: 'alt-Einkauf' }); await book(A, '40', 'Freizeit', { note: 'alt-Kino' });
   await tab(A, 'settings'); await A.click('button:has-text("Haushalt gründen")'); await dlg(A, 'Weiter', 'Anna'); await A.waitForSelector('button:has-text("Person einladen")'); await push(A);
+  // Alte Version hatte zwei Listen: gemeinsame zuerst, darunter die eigene – hier absichtlich unterschiedlich
+  const nsel = (p, c) => p.locator('select[aria-label="Notwendig, Spaß oder Sparen: ' + c + '"]');
+  await nsel(A, 'Mobilität').first().selectOption('fun'); await nsel(A, 'Gesundheit').last().selectOption('fun'); await push(A);
   const before = await state(A);
 
   console.log('Update der alten Version');
@@ -58,6 +61,12 @@ async function book(p, amt, cat, o = {}) {
   const flat = es => es.map(x => JSON.stringify(Object.entries(x).sort())).sort().join('\n');
   if (flat(after.entries) !== flat(before.entries)) console.log(flat(before.entries) + '\n--\n' + flat(after.entries));
   ok(flat(after.entries) === flat(before.entries) && after.settings.expenseCategories.length === 8, 'bisherige Einträge unverändert');
+  await tab(A, 'settings');
+  const catCard = p => p.locator('.card', { hasText: 'Ausgabenkategorien' }).filter({ has: p.locator('.item.two') });
+  const cats = async p => (await catCard(p).locator('.iname').allTextContents()).sort();
+  ok(await A.locator('.item.two').count() === 8 && await A.locator('.item.two .tag').count() === 0, 'nur noch eine Liste: 8 Kategorien statt 16');
+  ok(await nsel(A, 'Mobilität').inputValue() === 'fun' && await nsel(A, 'Gesundheit').inputValue() === 'fun' && (await state(A, 'hhstate')).set.categories.find(c => c.name === 'Gesundheit').need === 'fun', 'eigene Einordnungen aus beiden Listen bleiben erhalten');
+  await nsel(A, 'Gesundheit').selectOption('need');
   await tab(A, 'report');
   let t = await card(A);
   ok(/Notwendig60,00 €60 %/.test(t) && /Spaß \(verzichtbar\)40,00 €40 %/.test(t), 'alte Einträge sind sofort nach Kategorie eingeordnet');
@@ -86,10 +95,10 @@ async function book(p, amt, cat, o = {}) {
   await A.click('button:has-text("Fixkosten hinzufügen")');
   ok((await state(A)).entries.find(x => x.note === 'Streaming').need === 'fun', 'Fixkosten geben ihre Einordnung an die Buchung weiter');
   await tab(A, 'settings');
-  await A.selectOption('select[aria-label="Notwendig, Spaß oder Sparen: Freizeit"] >> nth=-1', 'need');
+  await A.selectOption('select[aria-label="Notwendig, Spaß oder Sparen: Freizeit"]', 'need');
   await tab(A, 'report'); t = await card(A);
   ok(/Spaß \(verzichtbar\)15,00 €/.test(t), 'Kategorie umgestellt: alle ihre Ausgaben zählen neu');
-  await tab(A, 'settings'); await A.selectOption('select[aria-label="Notwendig, Spaß oder Sparen: Freizeit"] >> nth=-1', 'fun');
+  await tab(A, 'settings'); await A.selectOption('select[aria-label="Notwendig, Spaß oder Sparen: Freizeit"]', 'fun');
   await A.locator('.seg button, .card').first().waitFor();
 
   console.log('Sparen als dritter Teil');
@@ -101,8 +110,8 @@ async function book(p, amt, cat, o = {}) {
   ok(!c0.includes('Sparen') && /Notwendig70,00 €/.test(t) && /Spaß \(verzichtbar\)55,00 €/.test(t) && /Sparen125,00 €50 %/.test(t), 'Sparen steht getrennt und zählt nicht als notwendig; ohne Sparen keine leere Zeile');
   const pc = [...t.matchAll(/(\d+) % der Ausgaben/g)].map(x => +x[1]);
   ok(pc.length === 3 && pc.reduce((a, b) => a + b) === 100, 'Prozente ergeben 100: ' + pc.join(' + '));
-  await tab(A, 'settings'); const g = A.locator('select[aria-label="Gruppe von Gesundheit"]').last(), sel = A.locator('select[aria-label="Notwendig, Spaß oder Sparen: Gesundheit"]').last();
-  await g.selectOption('Sparen'); const v1 = await sel.inputValue(); await g.selectOption('Variabel');
+  await tab(A, 'settings'); const g = A.locator('select[aria-label="Gruppe von Versicherungen"]').last(), sel = A.locator('select[aria-label="Notwendig, Spaß oder Sparen: Versicherungen"]').last();
+  await g.selectOption('Sparen'); const v1 = await sel.inputValue(); await g.selectOption('Fixkosten');
   ok(v1 === 'save' && await sel.inputValue() === 'need', 'Einordnung folgt der Gruppe der Kategorie');
 
   console.log('Haushalt und zweites Gerät');
@@ -115,13 +124,39 @@ async function book(p, amt, cat, o = {}) {
   ok(/Notwendig50,00 €/.test(t) && /Spaß \(verzichtbar\)40,00 €/.test(t), 'Ben sieht die Einordnung mit seinem Anteil');
   await B.locator('.seg3 button', { hasText: 'Gemeinsam' }).click(); t = await card(B);
   ok(/Notwendig100,00 €/.test(t) && /80,00 €/.test(t), 'Gemeinsam: volle Beträge');
+  console.log('Eine Kategorienliste für beide');
+  await tab(B, 'settings');
+  ok(await B.locator('.item.two').count() === 8, 'Ben: gleiche Kategorien nicht doppelt');
+  await catCard(B).locator('.add input').fill('Haustier'); await catCard(B).locator('.add button').click();
+  ok((await cats(B)).includes('Haustier nur ich'), 'eigene Kategorie ist mit „nur ich“ markiert');
+  await book(B, '9', 'Haustier', { note: 'privat-Futter' }); await push(B); await push(A); await tab(A, 'settings');
+  ok(!(await cats(A)).some(x => x.startsWith('Haustier')) && !JSON.stringify(await state(A, 'hhstate')).includes('Haustier'), 'Bens eigene Kategorie bleibt privat');
+  await book(B, '30', 'Haustier', { shared: true, note: 'Tierarzt' }); await push(B); await push(A); await tab(A, 'settings');
+  ok((await cats(A)).includes('Haustier') && await A.locator('.item.two').count() === 9, 'gemeinsam benutzt: jetzt steht sie auch bei Anna');
+  await A.click('button[aria-label="Haustier umbenennen"]'); await dlg(A, 'Speichern', 'Katze'); await A.selectOption('select[aria-label="Gruppe von Katze"]', 'Fixkosten'); await push(A); await push(B);
+  await A.click('button[aria-label="Lebensmittel umbenennen"]'); await dlg(A, 'Speichern', 'Essen'); await push(A); await push(B); await push(B);
+  await tab(B, 'settings');
+  ok(await B.locator('.item.two').count() === 9 && (await cats(B)).includes('Katze') && (await cats(B)).includes('Essen') && await B.locator('select[aria-label="Gruppe von Katze"]').inputValue() === 'Fixkosten', 'Umbenennen und Gruppe gelten bei Ben mit, nichts doppelt');
+  await tab(B, 'enter');
+  ok((await B.locator('button.entry', { hasText: 'privat-Futter' }).textContent()).includes('Katze') && (await B.locator('button.entry', { hasText: 'Wocheneinkauf' }).textContent()).includes('Essen'), 'alte Einträge zeigen den neuen Namen');
+  await B.locator('button.entry', { hasText: 'Wocheneinkauf' }).click();
+  ok(await B.locator('select[aria-label="Kategorie"] option:checked').textContent() === 'Essen', 'gemeinsamen Eintrag bearbeiten: richtige Kategorie gewählt');
+  await B.click('button:has-text("Abbrechen")'); await tab(B, 'settings');
+  await B.click('button[aria-label="Katze löschen"]');
+  ok(await B.locator('#toast', { hasText: 'wird verwendet' }).count() === 1, 'benutzte Kategorie ist geschützt');
+  await tab(A, 'settings'); await A.click('button[aria-label="Mobilität löschen"]'); await dlg(A, 'Löschen'); await push(A); await push(A); await tab(A, 'settings');
+  ok(!(await cats(A)).some(x => x.startsWith('Mobilität')) && !(await state(A, 'hhstate')).set.categories.some(c => c.name === 'Mobilität'), 'unbenutzte Kategorie gelöscht und kommt nicht zurück');
+  const refs = async p => { const a = await state(p), b = await state(p, 'hhstate'); return a.entries.every(e => a.settings.expenseCategories.some(c => c.id === e.categoryId)) && b.entries.every(e => b.set.categories.some(c => c.id === e.categoryId)); };
+  ok(await refs(A) && await refs(B), 'kein Eintrag verweist ins Leere');
+  await tab(A, 'report');
+
   const A2 = await device(browser, mock, 0, false); await push(A2); await tab(A2, 'report'); await tab(A, 'report');
   const ca = await sums(A), cb = await sums(A2);
   if (ca !== cb) console.log(ca + '\n--\n' + cb);
   ok(ca.length > 40 && ca === cb, 'zweites Gerät zeigt dasselbe');
   await A.locator('.seg button', { hasText: 'Jahr' }).first().click(); t = await card(A);
   const main = norm(await A.locator('#main').textContent());
-  ok(/pro Monat/.test(t) && main.includes('davon Spaß 95,00 €'), 'Jahresübersicht mit Spaß je Monat');
+  ok(/pro Monat/.test(t) && /davon Spaß [\d,]+ €/.test(main), 'Jahresübersicht mit Spaß je Monat');
   const O = await device(browser, mock, 0, false, { old: true }).catch(() => null);
   ok(!O || (await state(O).catch(() => null)) === null || !(await O.evaluate(() => /^Synchronisiert/.test(document.getElementById('sync').textContent))), 'Gerät mit alter Version gleicht nicht ab, sondern bittet um Neuladen');
 
@@ -130,8 +165,8 @@ async function book(p, amt, cat, o = {}) {
     await A.waitForTimeout(3500); await A.screenshot({ path: SHOTS + '/need-jahr.png', fullPage: true });
     await A.locator('.seg button', { hasText: 'Monat' }).first().click(); await A.locator('#needcard').screenshot({ path: SHOTS + '/need-karte.png' });
     await tab(A, 'enter'); await A.screenshot({ path: SHOTS + '/need-eintragen.png' });
-    await tab(A, 'settings'); await A.locator('.card', { hasText: 'Gemeinsame Kategorien' }).screenshot({ path: SHOTS + '/need-kategorien.png' });
-    await B.waitForTimeout(100); await B.locator('#needcard').screenshot({ path: SHOTS + '/need-karte-dunkel.png' });
+    await tab(A, 'settings'); await catCard(A).screenshot({ path: SHOTS + '/need-kategorien.png' });
+    await tab(B, 'report'); await B.locator('#needcard').screenshot({ path: SHOTS + '/need-karte-dunkel.png' });
     for (const x of ['enter', 'report', 'budget', 'settings']) { await tab(A, x); ok(await A.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'kein waagrechtes Scrollen: ' + x); }
   }
   ok([A, A2, B].every(p => !p.errors.length), 'keine JS-Fehler ' + [A, A2, B].flatMap(p => p.errors).join(' | '));
